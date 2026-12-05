@@ -6,6 +6,8 @@
     "protobuf",
     "sqlite3",
     "sqlitecpp",
+    "openssl",
+    "gtest",
     "spdlog",
     "cli11"
   ],

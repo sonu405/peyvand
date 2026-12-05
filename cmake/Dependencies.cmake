@@ -11,10 +11,18 @@ endif()
 target_compile_definitions(asio::asio INTERFACE ASIO_STANDALONE)
 
 # --- Protobuf ---
-find_package(Protobuf CONFIG REQUIRED)    # gives protobuf::libprotobuf, protobuf::protoc
+find_package(Protobuf CONFIG QUIET)
+if(NOT Protobuf_FOUND)
+  find_package(Protobuf MODULE REQUIRED) # system packages may provide FindProtobuf only
+endif()
 
 # --- SQLite ---
-find_package(unofficial-sqlite3 CONFIG REQUIRED)
+find_package(unofficial-sqlite3 CONFIG QUIET)
+if(NOT TARGET unofficial::sqlite3::sqlite3)
+  find_package(SQLite3 REQUIRED)
+  add_library(unofficial::sqlite3::sqlite3 INTERFACE IMPORTED)
+  target_link_libraries(unofficial::sqlite3::sqlite3 INTERFACE SQLite::SQLite3)
+endif()
 
 # --- SQLiteCpp ---                       # wrapper for sqlite3
 find_package(SQLiteCpp CONFIG REQUIRED)
@@ -24,3 +32,6 @@ find_package(spdlog CONFIG REQUIRED)      # gives spdlog::spdlog
 
 # -- cli11 ---
 find_package(CLI11 CONFIG REQUIRED)
+
+# --- OpenSSL (SHA-256 for the storage library) ---
+find_package(OpenSSL REQUIRED)
