@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(PEYVAND_BUILD_TESTS "Build Peyvand tests" OFF)
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
 include(CompilerWarnings)
@@ -14,3 +16,8 @@ include(Dependencies)
 add_subdirectory(proto)
 add_subdirectory(libs)
 add_subdirectory(apps)
+
+if(PEYVAND_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

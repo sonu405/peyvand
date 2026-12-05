@@ -1,6 +1,3 @@
-find_package(OpenSSL REQUIRED)
-find_package(SQLiteCpp REQUIRED)
-
 add_library(peyvand_storage STATIC
     src/Sha256.cpp
     src/Chunker.cpp
@@ -15,7 +12,7 @@ target_include_directories(peyvand_storage PUBLIC include)
 
 target_link_libraries(peyvand_storage
     PUBLIC SQLiteCpp
-    PRIVATE OpenSSL::Crypto peyvand::storage_proto
+    PRIVATE OpenSSL::Crypto peyvand::proto
 )
 
-target_compile_options(peyvand_storage PRIVATE -Wall -Wextra -Wpedantic)
+peyvand_set_warnings(peyvand_storage)
