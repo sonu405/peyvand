@@ -26,7 +26,8 @@ public:
     FakeNetwork(const FileManifest &m, const std::vector<std::vector<int>>& chunk_holders, int n_peers)
         : manifest(m), chunk_holders(chunk_holders), peers(n_peers) {}
         PeerState& peer(int id) { return peers[id]; }
-
+        
+        //fetch function is the main function that will be called by the downloader to get the chunk from the peer.
         FetchResult fetch(int peer, uint32_t chunk,std::chrono::milliseconds timeout) override {
             
             assert(peer >= 0 && (size_t)peer < peers.size());
