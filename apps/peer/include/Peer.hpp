@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ChannelMux.hpp"
 #include "Dispatcher.hpp"
 #include "PeerID.hpp"
 #include "ReliableTransport.hpp"
@@ -8,8 +9,11 @@
 #include <asio.hpp>
 #include <asio/awaitable.hpp>
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <spdlog/spdlog.h>
+#include <string_view>
+#include <vector>
 
 using asio::awaitable;
 using asio::ip::udp;
@@ -18,6 +22,8 @@ using asio::awaitable;
 
 class Peer {
   public:
+    using PeerListener = std::function<void(const PeerID&)>;
+
     static constexpr auto kTick = std::chrono::milliseconds(500);
     static constexpr auto kRetryDelay = std::chrono::seconds(2);
     static constexpr int kMaxAttempts = 5;
@@ -37,6 +43,13 @@ class Peer {
     awaitable<void> reliableLoop(); // periodically tick() -> timeouts/retransmit
     awaitable<void> chatTestLoop(); // demo: har few sec har established peer ko reliable message
     void reliableSend(const PeerID& to, const std::string& msg);
+
+    // Listeners observe future established-peer membership transitions.
+    void addPeerUpListener(PeerListener listener);
+    void addPeerDownListener(PeerListener listener);
+
+    void onChannel(ChannelMux::Channel channel, ChannelMux::MessageHandler handler);
+    bool sendChannel(const PeerID& to, ChannelMux::Channel channel, std::string_view message);
 
     template <std::derived_from<google::protobuf::Message> Msg>
     void sendPacket(const asio::ip::udp::endpoint& to, peyvand::MessageType type, const Msg& body) {
@@ -106,11 +119,19 @@ class Peer {
     PeerBook::Book peerBook;
 
   private:
+    void notifyPeerUp(const PeerID& id);
+    void notifyPeerDown(const PeerID& id);
+    void removeEstablishedPeer(const PeerID& id);
+
     SQLite::Database& db_;
     PeerID peerId_;
     udp::socket socket_;
     Dispatcher dispatcher_;
+    ChannelMux mux_;
     std::optional<ReliableTransport> reliable_; // Stage 2 (constructor mein emplace hota)
+
+    std::vector<PeerListener> peerUpListeners_;
+    std::vector<PeerListener> peerDownListeners_;
 
     // Packet id's
     uint64_t nextId_ = 1;

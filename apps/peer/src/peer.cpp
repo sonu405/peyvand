@@ -4,13 +4,18 @@
 #include <asio/steady_timer.hpp>
 #include <asio/use_awaitable.hpp>
 #include <chrono>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <random>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
-    db_(db), peerId_(load_or_create_identity(db)), socket_(ctx, udp::endpoint(udp::v4(), port)) {
+    db_(db),
+    peerId_(load_or_create_identity(db)),
+    socket_(ctx, udp::endpoint(udp::v4(), port)),
+    mux_([this](const PeerID& to, const std::string& frame) { reliableSend(to, frame); }) {
 
     spdlog::info("ID: {} Handling requests on {}:{}!!", peerId_.short_tag(),
                  socket_.local_endpoint().address().to_string(), socket_.local_endpoint().port());
@@ -60,10 +65,12 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
 
         // adding to known peers
         auto now = std::chrono::steady_clock::now();
+        const bool wasEstablished = peerBook.isEstablished(sender);
 
         peerBook.removeCandidate(from); // remove if one sending the SYN is in our candidate list.
         peerBook.updateToKnown(sender, from, now);
         peerBook.updateToEstablished(sender, from, now);
+        if (!wasEstablished) notifyPeerUp(sender);
 
         spdlog::info("established with {}", sender.short_tag());
 
@@ -85,20 +92,22 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                        spdlog::info("sending PEX request to: {}", sender.short_tag());
 
                        const auto now = std::chrono::steady_clock::now();
+                       const bool wasEstablished = peerBook.isEstablished(sender);
                        peerBook.updateToKnown(sender, from, now);
                        peerBook.updateToEstablished(sender, from, now);
+                       if (!wasEstablished) notifyPeerUp(sender);
                        spdlog::info("established with {}", sender.short_tag());
                    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_LEAVE, [this](const auto& /*from*/, const PeerID& sender,
                                                        const peyvand::Packet& /*pkt*/) {
-        peerBook.removeEstablished(sender);
+        removeEstablishedPeer(sender);
         spdlog::info("{} left", sender.short_tag());
     });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_RESET,
                    [this](const auto& from, const PeerID& sender, const peyvand::Packet& /*pkt*/) {
-                       peerBook.removeEstablished(sender);
+                       removeEstablishedPeer(sender);
                        peerBook.addCandidate(from, sender);
                        spdlog::info("RESET from {}, re-handshaking", sender.short_tag());
                    });
@@ -159,10 +168,12 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
             if (const auto* s = peerBook.session(to))
                 sendPacket(s->endpoint, peyvand::MESSAGE_TYPE_ACK, a);
         },
-        // in-order deliver -> app (abhi sirf log; chat yahan hook karega)
-        [](const PeerID& from, const std::string& payload) {
-            spdlog::info("RELIABLE DELIVER from {}: {}", from.short_tag(), payload);
-        });
+        // In-order reliable frames are reassembled and dispatched by channel.
+        [this](const PeerID& from, const std::string& frame) { mux_.onFrame(from, frame); });
+
+    onChannel(ChannelMux::kChat, [](const PeerID& from, std::string message) {
+        spdlog::info("CHAT CHANNEL from {}: {}", from.short_tag(), message);
+    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_DATA,
                    [this](const auto& /*from*/, const PeerID& sender, const peyvand::Packet& pkt) {
@@ -177,6 +188,55 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                        if (!a.ParseFromString(pkt.payload())) return;
                        reliable_->onAck(sender, a);
                    });
+}
+
+void Peer::addPeerUpListener(PeerListener listener) {
+    if (listener) peerUpListeners_.push_back(std::move(listener));
+}
+
+void Peer::addPeerDownListener(PeerListener listener) {
+    if (listener) peerDownListeners_.push_back(std::move(listener));
+}
+
+void Peer::notifyPeerUp(const PeerID& id) {
+    for (const PeerListener& listener : peerUpListeners_) {
+        try {
+            listener(id);
+        } catch (const std::exception& error) {
+            spdlog::error("peer-up listener failed for {}: {}", id.short_tag(), error.what());
+        } catch (...) {
+            spdlog::error("peer-up listener failed for {} with an unknown exception",
+                          id.short_tag());
+        }
+    }
+}
+
+void Peer::notifyPeerDown(const PeerID& id) {
+    mux_.forget(id);
+    for (const PeerListener& listener : peerDownListeners_) {
+        try {
+            listener(id);
+        } catch (const std::exception& error) {
+            spdlog::error("peer-down listener failed for {}: {}", id.short_tag(), error.what());
+        } catch (...) {
+            spdlog::error("peer-down listener failed for {} with an unknown exception",
+                          id.short_tag());
+        }
+    }
+}
+
+void Peer::removeEstablishedPeer(const PeerID& id) {
+    if (!peerBook.isEstablished(id)) return;
+    peerBook.removeEstablished(id);
+    notifyPeerDown(id);
+}
+
+void Peer::onChannel(ChannelMux::Channel channel, ChannelMux::MessageHandler handler) {
+    mux_.onChannel(channel, std::move(handler));
+}
+
+bool Peer::sendChannel(const PeerID& to, ChannelMux::Channel channel, std::string_view message) {
+    return mux_.send(to, channel, message);
 }
 
 void Peer::reliableSend(const PeerID& to, const std::string& msg) {
@@ -206,7 +266,8 @@ awaitable<void> Peer::chatTestLoop() {
 
         // demo: har established peer ko ek reliable message bhejo
         for (const auto& [id, peer] : peerBook.established()) {
-            reliableSend(id, "hello " + std::to_string(n) + " from " + peerId_.short_tag());
+            sendChannel(id, ChannelMux::kChat,
+                        "hello " + std::to_string(n) + " from " + peerId_.short_tag());
         }
         ++n;
     }
@@ -248,6 +309,7 @@ asio::awaitable<void> Peer::probeLoop() {
         if (ec) co_return; // cancelled on shutdown
 
         for (const auto& id : peerBook.expireEstablished(Peer::kSessionTimeout)) {
+            notifyPeerDown(id);
             spdlog::info("{} timed out", id.short_tag());
         }
 
