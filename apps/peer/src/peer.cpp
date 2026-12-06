@@ -29,7 +29,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
 
             // Not established. Never answer a RESET with a RESET.
             if (type != peyvand::MESSAGE_TYPE_RESET)
-                sendPacket(from, peyvand::MESSAGE_TYPE_RESET, peyvand::Reset{});
+                sendPacket(from, peyvand::MESSAGE_TYPE_RESET, peyvand::Reset{}, pkt.session_id());
 
             return false;
         });
@@ -43,7 +43,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                        spdlog::info("PING from {} nonce={}", sender.to_string(), ping.nonce());
                        peyvand::Pong pong;
                        pong.set_nonce(ping.nonce());
-                       sendPacket(from, peyvand::MESSAGE_TYPE_PONG, pong);
+                       sendPacket(from, peyvand::MESSAGE_TYPE_PONG, pong, pkt.session_id());
                    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_PONG,
@@ -55,7 +55,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_SYN, [this](const auto& from, const PeerID& sender,
-                                                     const peyvand::Packet& /*pkt*/) {
+                                                     const peyvand::Packet& pkt) {
         if (sender == peerId_) return; // peer finding itself in bootstrap file
 
         // adding to known peers
@@ -63,32 +63,32 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
 
         peerBook.removeCandidate(from); // remove if one sending the SYN is in our candidate list.
         peerBook.updateToKnown(sender, from, now);
-        peerBook.updateToEstablished(sender, from, now);
+        peerBook.updateToEstablished(sender, from, now, pkt.session_id());
 
         spdlog::info("established with {}", sender.short_tag());
 
         peyvand::SynAck synAck;
 
-        sendPacket(from, peyvand::MESSAGE_TYPE_SYN_ACK, synAck);
+        sendPacket(from, peyvand::MESSAGE_TYPE_SYN_ACK, synAck, pkt.session_id());
     });
 
-    dispatcher_.on(peyvand::MESSAGE_TYPE_SYN_ACK,
-                   [this](const auto& from, const PeerID& sender, const peyvand::Packet& /*pkt*/) {
-                       if (!peerBook.completeCandidate(from, sender)) {
-                           spdlog::debug("unsolicited SYN_ACK from {}", from.address().to_string());
-                           return;
-                       }
+    dispatcher_.on(peyvand::MESSAGE_TYPE_SYN_ACK, [this](const auto& from, const PeerID& sender,
+                                                         const peyvand::Packet& pkt) {
+        if (!peerBook.completeCandidate(from, sender, pkt.session_id())) {
+            spdlog::debug("unsolicited SYN_ACK from {}", from.address().to_string());
+            return;
+        }
 
-                       // Sending PEX request
-                       peyvand::PexRequest pexReq;
-                       sendPacket(from, peyvand::MESSAGE_TYPE_PEX_REQUEST, pexReq);
-                       spdlog::info("sending PEX request to: {}", sender.short_tag());
+        // Sending PEX request
+        peyvand::PexRequest pexReq;
+        sendPacket(from, peyvand::MESSAGE_TYPE_PEX_REQUEST, pexReq, pkt.session_id());
+        spdlog::info("sending PEX request to: {}", sender.short_tag());
 
-                       const auto now = std::chrono::steady_clock::now();
-                       peerBook.updateToKnown(sender, from, now);
-                       peerBook.updateToEstablished(sender, from, now);
-                       spdlog::info("established with {}", sender.short_tag());
-                   });
+        const auto now = std::chrono::steady_clock::now();
+        peerBook.updateToKnown(sender, from, now);
+        peerBook.updateToEstablished(sender, from, now, pkt.session_id());
+        spdlog::info("established with {}", sender.short_tag());
+    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_LEAVE, [this](const auto& /*from*/, const PeerID& sender,
                                                        const peyvand::Packet& /*pkt*/) {
@@ -104,7 +104,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_PEX_REQUEST, [this](const auto& from, const PeerID& sender,
-                                                             const peyvand::Packet& /*pkt*/) {
+                                                             const peyvand::Packet& pkt) {
         peyvand::PexResponse resp;
         for (const auto& [id, s] : peerBook.established()) {
             if (id == sender) continue;
@@ -116,7 +116,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
             r->set_ipv4(s.endpoint.address().to_v4().to_uint());
             r->set_port(s.endpoint.port());
 
-            sendPacket(from, peyvand::MESSAGE_TYPE_PEX_RESPONSE, resp);
+            sendPacket(from, peyvand::MESSAGE_TYPE_PEX_RESPONSE, resp, pkt.session_id());
         }
     });
 
@@ -152,12 +152,12 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
         // DATA bhejo: PeerID -> established endpoint -> sendPacket
         [this](const PeerID& to, const peyvand::Data& d) {
             if (const auto* s = peerBook.session(to))
-                sendPacket(s->endpoint, peyvand::MESSAGE_TYPE_DATA, d);
+                sendPacket(s->endpoint, peyvand::MESSAGE_TYPE_DATA, d, s->session_id);
         },
         // ACK bhejo
         [this](const PeerID& to, const peyvand::Ack& a) {
             if (const auto* s = peerBook.session(to))
-                sendPacket(s->endpoint, peyvand::MESSAGE_TYPE_ACK, a);
+                sendPacket(s->endpoint, peyvand::MESSAGE_TYPE_ACK, a, s->session_id);
         },
         // in-order deliver -> app (abhi sirf log; chat yahan hook karega)
         [](const PeerID& from, const std::string& payload) {
@@ -200,7 +200,7 @@ awaitable<void> Peer::chatTestLoop() {
     int n = 0;
 
     for (;;) {
-        timer.expires_after(std::chrono::seconds(3));
+        timer.expires_after(std::chrono::seconds(1));
         auto [ec] = co_await timer.async_wait(asio::as_tuple(asio::use_awaitable));
         if (ec) co_return;
 
@@ -252,8 +252,8 @@ asio::awaitable<void> Peer::probeLoop() {
         }
 
         const auto now = PeerBook::Clock::now();
-        for (const auto& ep : peerBook.dueCandidates(now, kRetryDelay, kMaxAttempts)) {
-            sendPacket(ep, peyvand::MESSAGE_TYPE_SYN, peyvand::Syn{});
+        for (const auto& p : peerBook.dueCandidates(now, kRetryDelay, kMaxAttempts)) {
+            sendPacket(p.endpoint, peyvand::MESSAGE_TYPE_SYN, peyvand::Syn{}, p.session_id);
         }
     }
 }
@@ -268,7 +268,7 @@ awaitable<void> Peer::heartBeatsLoop() {
 
         peyvand::Heartbeat heartbeat;
         for (const auto& [id, peer] : peerBook.established()) {
-            sendPacket(peer.endpoint, peyvand::MESSAGE_TYPE_HEARTBEAT, heartbeat);
+            sendPacket(peer.endpoint, peyvand::MESSAGE_TYPE_HEARTBEAT, heartbeat, peer.session_id);
         }
     }
 }
@@ -289,7 +289,7 @@ awaitable<void> Peer::pexLoop() {
 
         peyvand::PexRequest pexReq;
         for (const auto& [id, peer] : peerBook.established()) {
-            sendPacket(peer.endpoint, peyvand::MESSAGE_TYPE_PEX_REQUEST, pexReq);
+            sendPacket(peer.endpoint, peyvand::MESSAGE_TYPE_PEX_REQUEST, pexReq, peer.session_id);
         }
     }
 }
