@@ -4,6 +4,7 @@ add_library(peyvand_core STATIC
     src/Dispatcher.cpp
     src/PeerBook.cpp
     src/ReliableTransport.cpp
+    src/ChannelMux.cpp
 )
 
 add_library(peyvand::core ALIAS peyvand_core)
