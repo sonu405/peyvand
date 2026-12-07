@@ -116,6 +116,9 @@ class Peer {
 
     // Getters
     SQLite::Database& db();
+    const PeerID& peerId() const {
+        return peerId_;
+    }
 
     // Attributes
     PeerBook::Book peerBook;

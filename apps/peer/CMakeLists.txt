@@ -3,6 +3,8 @@ find_package(fmt CONFIG REQUIRED)
 add_executable(peyvand_peer
     src/main.cpp
     src/peer.cpp
+    src/StorageNode.cpp
+    src/commands.cpp
 )
 
 target_include_directories(peyvand_peer
@@ -14,6 +16,7 @@ target_link_libraries(peyvand_peer
     PRIVATE
         peyvand::proto
         peyvand::core
+        peyvand::storage
         fmt::fmt
         unofficial::sqlite3::sqlite3
         asio::asio
