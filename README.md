@@ -21,6 +21,76 @@ changing loss with: sudo tc qdisc change dev lo root netem loss 30% delay 20ms 1
 verify: tc qdisc show dev lo
 Remove with: tc qdisc del dev lo root
 
+## Distributed Storage
+
+The storage library runs inside each peer process. `StorageNode` adapts the library's `Network`
+interface to live peer membership and reliable messages:
+
+```text
+StorageService
+    | Network::send / Network::alivePeers
+StorageNode
+    | storage channel
+ChannelMux
+    | reliable frames, fragmentation and reassembly
+Peer / ReliableTransport
+```
+
+`StorageNode::alivePeers()` returns the local peer ID together with currently established peer
+IDs. Peer IDs and storage IDs are both 16-byte values; the adapter converts between these types.
+Storage messages are encoded as binary data, sent on `ChannelMux::kStorage`, reassembled by the
+receiving mux, then passed to `StorageService::onMessage()`.
+
+### File and chunk layout
+
+The storage root is `<data-dir>/storage/`. It contains `storage.sqlite` for manifests, chunk
+locations, and local chunk records, plus `chunks/` for chunk data. The service uses a 64 KiB chunk
+size and two replicas per chunk by default.
+
+| Value | Meaning |
+| --- | --- |
+| File ID | SHA-256 of the complete file. It is 32 bytes and displayed as 64 hexadecimal characters. |
+| Chunk index | Zero-based position of the chunk in the file. |
+| Chunk hash | SHA-256 of one chunk, stored in the manifest and checked against chunk bytes. |
+| Holder ID | Peer ID recorded as storing a replica of that chunk. |
+
+The manifest records the file name, size, chunk size, file ID, and ordered chunk hashes. Placement
+uses the file ID, chunk index, and peer IDs to choose holders deterministically. Each chunk is
+assigned to two distinct peers, and the placement planner checks that no peer receives every
+chunk. Publishing therefore requires at least three live peers and a file containing at least two
+chunks.
+
+### Publish and membership flow
+
+1. `publish <path>` builds the manifest and plans chunk holders from the current live-peer list.
+2. The service sends each assigned chunk to its holders. A receiver checks the chunk against the
+   manifest hash and writes it to `ChunkStore` before returning a storage acknowledgement.
+3. The publisher records acknowledged locations and reports `complete` when every chunk has the
+   requested replica count. The file manifest is then announced to peers.
+4. On startup, `StorageNode::recover()` reconciles metadata with verified chunks on disk. A
+   500 ms maintenance tick handles timeouts and rebalancing.
+5. When a peer joins, the storage callback starts manifest synchronization with a live peer. The
+   joining peer records the manifests and takes its assigned chunk share.
+6. When a peer leaves or times out, the storage callback removes its location claims and triggers
+   rebalancing so missing replicas can be copied from another holder.
+
+Peer-up and peer-down callbacks are registered before the peer event loop starts. Storage message
+handling, membership callbacks, and periodic maintenance run on the peer's `io_context` thread.
+
+### Storage commands
+
+| Command | Behavior |
+| --- | --- |
+| `publish <path>` | Start publishing a local file and print its file ID. |
+| `status <full-file-id>` | Show the status of this peer's publish job. |
+| `files` | List known available manifests, file sizes, and chunk counts. |
+| `where <file-id-or-prefix>` | Show each chunk index and the short IDs of its recorded holders. |
+| `local` | List chunks this peer can read and verify locally. |
+
+For example, `chunk 0: 0631 f542` means that peers with short IDs `0631` and `f542` are recorded
+as the two holders of chunk zero. Use `peers` to map short IDs to full peer IDs. The full file ID
+printed by `publish` can be passed to `status`; a prefix can be used with `where` and `files`.
+
 # For Bootstrapping + PEX 
 We need to store three tiers of peer knowledge
 
