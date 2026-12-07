@@ -21,6 +21,7 @@ struct Candidate {
     enum class State { Idle, SynSent } state = State::Idle;
     std::chrono::steady_clock::time_point nextRetry{};
     int attempts;
+    uint32_t session_id;
 };
 
 struct Known {
@@ -35,6 +36,11 @@ struct Established {
     uint32_t session_id;
 };
 
+struct Probe {
+    Endpoint endpoint;
+    uint32_t session_id;
+};
+
 class Book {
   public:
     bool addCandidate(const Endpoint& ep, std::optional<PeerID> id = std::nullopt);
@@ -44,12 +50,13 @@ class Book {
     // Returns the session if present, so the dispatcher can also check the endpoint.
     const Established* session(const PeerID& id) const;
 
-    void updateToEstablished(const PeerID& id, const Endpoint& ep, TimePoint now);
+    void updateToEstablished(const PeerID& id, const Endpoint& ep, TimePoint now,
+                             uint32_t session_id);
 
     void updateToKnown(const PeerID& id, const Endpoint& ep, TimePoint now);
-    std::vector<Endpoint> dueCandidates(TimePoint now, Duration retry, int maxAttempts);
+    std::vector<Probe> dueCandidates(TimePoint now, Duration retry, int maxAttempts);
 
-    bool completeCandidate(const Endpoint& ep, const PeerID& id);
+    bool completeCandidate(const Endpoint& ep, const PeerID& id, uint32_t session_id);
     void removeCandidate(const Endpoint& ep);
     void removeEstablished(const PeerID& id);
     std::vector<PeerID> expireEstablished(Duration timeout);
@@ -60,6 +67,7 @@ class Book {
 
     // Getters
     std::unordered_map<PeerID, Established>& established();
+    // uint32_t session_id();
 
   private:
     vector<Candidate> candidates_;

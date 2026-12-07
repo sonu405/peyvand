@@ -10,8 +10,16 @@ cmake --preset debug
 cmake --build --preset debug
 
 
-./build/debug/apps/peer/peyvand_peer --data-dir build/data/peer_1 --port 9001
 
+./build/debug/apps/peer/peyvand_peer --data-dir build/data/peer_1 --port 9001
+./build/debug/apps/peer/peyvand_peer --data-dir build/data/peer_1 --port 9001 --bootstrap_file=build/data/peer_1/bootstrapFile
+
+Generating Loss
+
+introduce loss with: sudo tc qdisc add dev lo root netem loss 30% delay 20ms 10ms reorder 25% duplicate 5%
+changing loss with: sudo tc qdisc change dev lo root netem loss 30% delay 20ms 10ms reorder 25% duplicate 5%
+verify: tc qdisc show dev lo
+Remove with: tc qdisc del dev lo root
 
 # For Bootstrapping + PEX 
 We need to store three tiers of peer knowledge

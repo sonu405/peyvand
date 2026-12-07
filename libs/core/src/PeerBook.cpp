@@ -20,7 +20,15 @@ bool PeerBook::Book::addCandidate(const Endpoint& ep, std::optional<PeerID> id) 
         }
         return false; // already a candidate
     }
-    candidates_.push_back(Candidate{ep, id, Candidate::State::Idle, {}, 0});
+
+    // generate session_id
+    static std::random_device rd;
+    uint32_t session_id;
+    do {
+        session_id = rd();
+    } while (session_id == 0); // 0 = "no session"
+
+    candidates_.push_back(Candidate{ep, id, Candidate::State::Idle, {}, 0, session_id});
     return true;
 }
 
@@ -39,13 +47,8 @@ const PeerBook::Established* PeerBook::Book::session(const PeerID& id) const {
     return it == established_.end() ? nullptr : &it->second;
 }
 
-void PeerBook::Book::updateToEstablished(const PeerID& id, const Endpoint& ep, TimePoint now) {
-    static std::random_device rd;
-    uint32_t session_id;
-    do {
-        session_id = rd();
-    } while (session_id == 0); // 0 = "no session"
-
+void PeerBook::Book::updateToEstablished(const PeerID& id, const Endpoint& ep, TimePoint now,
+                                         uint32_t session_id) {
     established_.insert_or_assign(id, Established{ep, now, session_id});
 }
 
@@ -53,22 +56,22 @@ void PeerBook::Book::updateToKnown(const PeerID& id, const Endpoint& ep, TimePoi
     known_.insert_or_assign(id, Known{ep, now, 0});
 }
 
-std::vector<PeerBook::Endpoint> PeerBook::Book::dueCandidates(TimePoint now, Duration retry,
-                                                              int maxAttempts) {
+std::vector<PeerBook::Probe> PeerBook::Book::dueCandidates(TimePoint now, Duration retry,
+                                                           int maxAttempts) {
 
     // drop exhausted candidates
     std::erase_if(candidates_, [&](const Candidate& c) {
         return c.attempts >= maxAttempts && c.nextRetry <= now;
     });
 
-    std::vector<Endpoint> out;
+    std::vector<Probe> out;
     for (auto& c : candidates_) {
         if (c.nextRetry > now) continue;
         if (isEstablished(c.endpoint)) continue; // simultaneous-open guard
         c.state = Candidate::State::SynSent;
         ++c.attempts;
         c.nextRetry = now + retry;
-        out.push_back(c.endpoint);
+        out.push_back({c.endpoint, c.session_id});
     }
 
     return out;
@@ -78,11 +81,12 @@ std::vector<PeerBook::Endpoint> PeerBook::Book::dueCandidates(TimePoint now, Dur
 
 // Removes the SynSent candidate for this endpoint. Returns false if none exists,
 // or if the candidate had a pinned PeerID that doesn't match.
-bool PeerBook::Book::completeCandidate(const Endpoint& ep, const PeerID& id) {
+bool PeerBook::Book::completeCandidate(const Endpoint& ep, const PeerID& id, uint32_t session_id) {
 
     // We got SYN_ACK. Find candidate that sent it. That candidate must be in SynSent state.
     auto it = std::ranges::find_if(candidates_, [&](const Candidate& c) {
-        return c.endpoint == ep && c.state == Candidate::State::SynSent;
+        return c.endpoint == ep && c.state == Candidate::State::SynSent &&
+               c.session_id == session_id;
     });
 
     if (it == candidates_.end()) return false;
