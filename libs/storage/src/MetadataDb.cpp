@@ -27,7 +27,7 @@ template <size_t N> std::array<uint8_t, N> readBlob(const SQLite::Column& column
     return out;
 }
 
-} // namespace
+} //namespace
 
 MetadataDb::MetadataDb(const std::filesystem::path& file) :
     db_(file.string(), SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE) {
@@ -73,16 +73,12 @@ int MetadataDb::schemaVersion() const {
 }
 
 bool MetadataDb::addFile(const FileManifest& manifest, FileState state) {
-    if (!manifest.isConsistent()) {
-        throw std::invalid_argument("manifest is not consistent");
-    }
+    if (!manifest.isConsistent()) { throw std::invalid_argument("manifest is not consistent"); }
     SQLite::Transaction transaction(db_);
 
     SQLite::Statement exists(db_, "SELECT 1 FROM files WHERE file_id = ?");
     bindHash(exists, 1, manifest.fileId);
-    if (exists.executeStep()) {
-        return false;
-    }
+    if (exists.executeStep()) { return false; }
 
     SQLite::Statement insertFile(
         db_, "INSERT INTO files (file_id, name, file_size, chunk_size, chunk_count, state)"
@@ -117,9 +113,7 @@ std::optional<FileManifest> MetadataDb::getManifest(const Hash& fileId) const {
     SQLite::Statement f(db_, "SELECT name, file_size, chunk_size, chunk_count FROM files"
                              " WHERE file_id = ?");
     bindHash(f, 1, fileId);
-    if (!f.executeStep()) {
-        return std::nullopt;
-    }
+    if (!f.executeStep()) { return std::nullopt; }
     FileManifest manifest;
     manifest.fileId = fileId;
     manifest.name = f.getColumn(0).getString();
@@ -142,18 +136,14 @@ std::optional<FileManifest> MetadataDb::getManifest(const Hash& fileId) const {
 std::optional<uint32_t> MetadataDb::chunkCount(const Hash& fileId) const {
     SQLite::Statement q(db_, "SELECT chunk_count FROM files WHERE file_id = ?");
     bindHash(q, 1, fileId);
-    if (!q.executeStep()) {
-        return std::nullopt;
-    }
+    if (!q.executeStep()) { return std::nullopt; }
     return static_cast<uint32_t>(q.getColumn(0).getInt64());
 }
 
 std::optional<FileState> MetadataDb::getState(const Hash& fileId) const {
     SQLite::Statement q(db_, "SELECT state FROM files WHERE file_id = ?");
     bindHash(q, 1, fileId);
-    if (!q.executeStep()) {
-        return std::nullopt;
-    }
+    if (!q.executeStep()) { return std::nullopt; }
     return static_cast<FileState>(q.getColumn(0).getInt());
 }
 
@@ -282,4 +272,4 @@ std::vector<Hash> MetadataDb::localFiles() const {
     return ids;
 }
 
-} // namespace peyvand::storage
+} //namespace peyvand::storage

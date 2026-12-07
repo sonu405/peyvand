@@ -25,9 +25,7 @@ void writeAll(int fd, const uint8_t* data, size_t size) {
     while (done < size) {
         ssize_t n = ::write(fd, data + done, size - done);
         if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
+            if (errno == EINTR) { continue; }
             fail("write failed", errno);
         }
         done += static_cast<size_t>(n);
@@ -36,18 +34,14 @@ void writeAll(int fd, const uint8_t* data, size_t size) {
 
 void syncDirectory(const fs::path& dir) {
     int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY);
-    if (fd < 0) {
-        fail("cannot open folder " + dir.string(), errno);
-    }
+    if (fd < 0) { fail("cannot open folder " + dir.string(), errno); }
     int result = ::fsync(fd);
     int err = errno;
     ::close(fd);
-    if (result != 0) {
-        fail("fsync of folder failed", err);
-    }
+    if (result != 0) { fail("fsync of folder failed", err); }
 }
 
-} // namespace
+} //namespace
 
 ChunkStore::ChunkStore(fs::path root) : root_(std::move(root)) {
     fs::create_directories(root_ / "chunks");
@@ -61,9 +55,7 @@ fs::path ChunkStore::pathOf(const Hash& fileId, uint32_t index) const {
 
 PutResult ChunkStore::put(const Hash& fileId, uint32_t index, const Hash& expectedHash,
                           std::span<const uint8_t> data) {
-    if (sha256(data) != expectedHash) {
-        return PutResult::HashMismatch;
-    }
+    if (sha256(data) != expectedHash) { return PutResult::HashMismatch; }
 
     fs::path dir = root_ / "chunks" / toHex(fileId);
     fs::create_directories(dir);
@@ -72,14 +64,10 @@ PutResult ChunkStore::put(const Hash& fileId, uint32_t index, const Hash& expect
         root_ / "tmp" /
         (toHex(fileId) + "_" + std::to_string(index) + "_" + std::to_string(counter_++) + ".part");
     int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
-    if (fd < 0) {
-        fail("cannot create temporary chunk file", errno);
-    }
+    if (fd < 0) { fail("cannot create temporary chunk file", errno); }
     try {
         writeAll(fd, data.data(), data.size());
-        if (::fsync(fd) != 0) {
-            fail("fsync of chunk failed", errno);
-        }
+        if (::fsync(fd) != 0) { fail("fsync of chunk failed", errno); }
     } catch (...) {
         ::close(fd);
         std::error_code ignored;
@@ -103,18 +91,12 @@ std::optional<std::vector<uint8_t>> ChunkStore::get(const Hash& fileId, uint32_t
     fs::path path = pathOf(fileId, index);
     std::error_code ec;
     uintmax_t size = fs::file_size(path, ec);
-    if (ec) {
-        return std::nullopt;
-    }
+    if (ec) { return std::nullopt; }
     std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
+    if (!in) { return std::nullopt; }
     std::vector<uint8_t> data(static_cast<size_t>(size));
     in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    if (static_cast<size_t>(in.gcount()) != data.size()) {
-        return std::nullopt;
-    }
+    if (static_cast<size_t>(in.gcount()) != data.size()) { return std::nullopt; }
     return data;
 }
 
@@ -139,9 +121,7 @@ std::vector<uint32_t> ChunkStore::list(const Hash& fileId) const {
     fs::path dir = root_ / "chunks" / toHex(fileId);
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const fs::path& path = it->path();
-        if (path.extension() != ".chunk") {
-            continue;
-        }
+        if (path.extension() != ".chunk") { continue; }
         std::string stem = path.stem().string();
         if (stem.empty() || stem.find_first_not_of("0123456789") != std::string::npos ||
             stem.size() > 9) {
@@ -157,12 +137,8 @@ std::vector<Hash> ChunkStore::listFiles() const {
     std::vector<Hash> files;
     std::error_code ec;
     for (fs::directory_iterator it(root_ / "chunks", ec), end; !ec && it != end; it.increment(ec)) {
-        if (!it->is_directory()) {
-            continue;
-        }
-        if (auto id = hashFromHex(it->path().filename().string())) {
-            files.push_back(*id);
-        }
+        if (!it->is_directory()) { continue; }
+        if (auto id = hashFromHex(it->path().filename().string())) { files.push_back(*id); }
     }
     std::sort(files.begin(), files.end());
     return files;
@@ -173,11 +149,9 @@ size_t ChunkStore::cleanTmp() {
     std::error_code ec;
     for (fs::directory_iterator it(root_ / "tmp", ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code removeEc;
-        if (fs::remove(it->path(), removeEc)) {
-            ++removed;
-        }
+        if (fs::remove(it->path(), removeEc)) { ++removed; }
     }
     return removed;
 }
 
-} // namespace peyvand::storage
+} //namespace peyvand::storage

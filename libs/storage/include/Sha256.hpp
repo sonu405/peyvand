@@ -11,7 +11,7 @@ namespace peyvand::storage {
 
 using Hash = std::array<uint8_t, 32>;
 
-// Hashes data in pieces. Use this when the data is too big to hold in memory at once.
+//hash data in multiple pieces
 class Sha256 {
   public:
     Sha256();
@@ -23,18 +23,18 @@ class Sha256 {
     Hash finish();
 
   private:
-    // Keeps OpenSSL out of this header, so other code never needs OpenSSL headers.
+    //hide openssl types from this header
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 
-// Hashes a block of data in one call.
+//hash one block of data
 Hash sha256(std::span<const uint8_t> data);
 
-// Lowercase hex text of a hash, 64 characters.
+//convert a hash to lowercase hex
 std::string toHex(const Hash& hash);
 
-// Parses 64 hex characters (either case) back into a hash. Empty if the text is not valid.
+//parse a 64 character hex hash
 std::optional<Hash> hashFromHex(const std::string& text);
 
-} // namespace peyvand::storage
+} //namespace peyvand::storage

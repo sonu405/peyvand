@@ -13,42 +13,41 @@ namespace peyvand::storage {
 
 constexpr uint32_t kDefaultChunkSize = 64 * 1024;
 
-// The "recipe card" of a file: what it is, how many chunks, and the fingerprint of each.
+//file metadata and chunk hashes
 struct FileManifest {
-    Hash fileId{}; // fingerprint of the whole file
+    Hash fileId{}; //whole file hash
     std::string name;
     uint64_t fileSize = 0;
     uint32_t chunkSize = 0;
-    std::vector<Hash> chunkHashes; // one fingerprint per chunk, in order
+    std::vector<Hash> chunkHashes; //one hash per chunk in order
 
     uint32_t chunkCount() const {
         return static_cast<uint32_t>(chunkHashes.size());
     }
 
-    // Bytes in chunk `index`. Every chunk is chunkSize except the last, which may be shorter.
+    //return the size of one chunk
     uint32_t chunkLength(uint32_t index) const;
 
-    // False if the numbers do not add up (a bad or tampered manifest).
+    //check that the file and chunk sizes agree
     bool isConsistent() const;
 };
 
-// Reads the file once and builds its manifest.
+//build the manifest from a file
 FileManifest buildManifest(const std::filesystem::path& path,
                            uint32_t chunkSize = kDefaultChunkSize);
 
-// Reads chunk `index` of the file straight from disk.
+//read one chunk from disk
 std::vector<uint8_t> readChunk(const std::filesystem::path& path, const FileManifest& manifest,
                                uint32_t index);
 
-// True only if the bytes are the right length and match the fingerprint in the manifest.
+//check the chunk size and hash
 bool verifyChunk(const FileManifest& manifest, uint32_t index, std::span<const uint8_t> data);
 
-// Gives back the bytes of chunk `index`. Later this will fetch from disk or from a peer.
+//read a chunk by index
 using ChunkSource = std::function<std::vector<uint8_t>(uint32_t index)>;
 
-// Rebuilds the file from its chunks. Every chunk is verified, then the whole file is verified.
-// Throws on any failure, and leaves no half-written output file behind.
+//rebuild and verify a file before replacing the output
 void assembleFile(const FileManifest& manifest, const ChunkSource& getChunk,
                   const std::filesystem::path& outPath);
 
-} // namespace peyvand::storage
+} //namespace peyvand::storage

@@ -28,7 +28,7 @@ class ChunkData;
 class ChunkHeld;
 class ChunkReleased;
 class FileInfo;
-} // namespace peyvand::storage::pb
+} //namespace peyvand::storage::pb
 
 namespace peyvand::storage {
 
@@ -36,72 +36,66 @@ using Millis = std::chrono::milliseconds;
 
 constexpr uint32_t kProtocolVersion = 1;
 
-// Everything the storage service needs from the outside world. The real application will
-// implement this on top of the membership and reliable-UDP layers. Tests use a fake.
+//network operations required by storage
 class Network {
   public:
     virtual ~Network() = default;
-    // Peers currently considered alive, INCLUDING this peer itself.
+    //return live peers including this peer
     virtual std::vector<PeerId> alivePeers() const = 0;
-    // Sends one storage message (opaque bytes) to one peer. Delivery is the network's job.
+    //send one message to a peer
     virtual void send(const PeerId& to, std::vector<uint8_t> message) = 0;
 };
 
 struct StorageConfig {
-    uint32_t replicas = kDefaultReplicas; // copies of every chunk
-    Millis requestTimeout{3000};          // wait this long for an ACK / chunk / manifest
-    Millis rebalanceInterval{5000};       // how often tick() re-checks chunk assignments
-    uint32_t maxChunkBytes = 1024 * 1024; // largest chunk accepted from the network
-    uint32_t maxChunkCount = 65536;       // most chunks accepted in one manifest
+    uint32_t replicas = kDefaultReplicas; //copies of each chunk
+    Millis requestTimeout{3000};          //request timeout
+    Millis rebalanceInterval{5000};       //rebalance interval
+    uint32_t maxChunkBytes = 1024 * 1024; //maximum chunk size
+    uint32_t maxChunkCount = 65536;       //maximum chunks in a manifest
 };
 
 enum class PublishStatus {
-    Unknown,    // no such publish job
-    InProgress, // still placing chunks
-    Complete,   // every chunk confirmed on enough peers, file announced
-    Failed,     // could not place the chunks
+    Unknown,    //no publish job exists
+    InProgress, //chunks are being placed
+    Complete,   //all chunks have enough copies
+    Failed,     //chunk placement failed
 };
 
 struct PublishResult {
     bool started = false;
     Hash fileId{};
-    std::string error; // set when started is false
+    std::string error; //set when publishing does not start
 };
 
-// One peer's storage logic: publishing files, storing chunks for others, answering requests,
-// syncing when joining, and re-balancing when peers come and go.
-//
-// It is single threaded and never blocks on the network: the caller feeds it events
-// (onMessage, onPeerJoined, onPeerLeft, tick) from one thread, and it reacts by calling
-// Network::send. Time comes from the injected clock, so tests can control it.
+//storage state and operations for one peer
 class StorageService {
   public:
     StorageService(PeerId self, Network& network, MetadataDb& db, ChunkStore& store,
                    std::function<Millis()> clock, StorageConfig config = {});
 
-    // Call once at startup: makes the database and the chunk folder agree after a crash.
+    //restore consistent metadata and chunk files
     void recover();
 
-    // ---- things the local user does ----
+    //local operations
     PublishResult publishFile(const std::filesystem::path& path);
     PublishStatus publishStatus(const Hash& fileId) const;
-    // Asks one other peer for its file list (used when this peer has just joined).
+    //request the file list after joining
     void startSync();
 
-    // ---- events from outside ----
+    //network and membership events
     void onMessage(const PeerId& from, std::span<const uint8_t> bytes);
     void onPeerJoined(const PeerId& peer);
     void onPeerLeft(const PeerId& peer);
     void tick();
 
-    // ---- read side (for the download code of a teammate) ----
+    //read access for downloads and commands
     std::vector<FileManifest> availableFiles() const;
     std::optional<FileManifest> manifestOf(const Hash& fileId) const;
     std::vector<PeerId> locationsOf(const Hash& fileId, uint32_t index) const;
-    // Returns the chunk only if it is present and matches the manifest (when known).
+    //return a verified local chunk
     std::optional<std::vector<uint8_t>> readLocalChunk(const Hash& fileId, uint32_t index);
 
-    // ---- status, mostly for tests ----
+    //status information
     bool syncing() const {
         return sync_.active;
     }
@@ -117,9 +111,9 @@ class StorageService {
 
   private:
     struct ChunkJob {
-        std::set<PeerId> confirmed;       // peers that ACKed
-        std::map<PeerId, Millis> pending; // peers we asked, with their deadline
-        std::set<PeerId> tried;           // everyone we ever asked for this chunk
+        std::set<PeerId> confirmed;       //peers that confirmed storage
+        std::map<PeerId, Millis> pending; //peers waiting to respond
+        std::set<PeerId> tried;           //peers already asked
     };
     struct PublishJob {
         FileManifest manifest;
@@ -140,7 +134,7 @@ class StorageService {
     };
     using FetchKey = std::pair<Hash, uint32_t>;
 
-    // publishing
+    //publishing helpers
     void assignSlot(PublishJob& job, uint32_t index, const PeerId& peer);
     void slotFailed(PublishJob& job, uint32_t index, const PeerId& peer);
     void refill(PublishJob& job, uint32_t index);
@@ -150,7 +144,7 @@ class StorageService {
     void checkJob(PublishJob& job);
     void expireJobs(Millis now);
 
-    // incoming messages
+    //message handlers
     void onStoreChunk(const PeerId& from, const pb::StoreChunk& message);
     void onStorageAck(const PeerId& from, const pb::StorageAck& message);
     void onFileAnnouncement(const PeerId& from, const pb::FileAnnouncement& message);
@@ -161,7 +155,7 @@ class StorageService {
     void onChunkHeld(const PeerId& from, const pb::ChunkHeld& message);
     void onChunkReleased(const PeerId& from, const pb::ChunkReleased& message);
 
-    // helpers shared by the handlers
+    //shared message helpers
     bool ingest(const pb::FileInfo& info);
     void fillInfo(pb::FileInfo& info, const Hash& fileId) const;
     void adoptLocalChunks(const FileManifest& manifest);
@@ -188,4 +182,4 @@ class StorageService {
     uint64_t rejected_ = 0;
 };
 
-} // namespace peyvand::storage
+} //namespace peyvand::storage

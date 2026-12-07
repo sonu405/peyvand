@@ -8,7 +8,7 @@ namespace peyvand::storage {
 
 namespace {
 
-// Peers sorted by id with duplicates removed, so every machine starts from the same list.
+//sort peers and remove duplicates for a stable input order
 std::vector<PeerId> normalize(const std::vector<PeerId>& peers) {
     std::vector<PeerId> sorted = peers;
     std::sort(sorted.begin(), sorted.end());
@@ -20,7 +20,7 @@ bool contains(const std::vector<PeerId>& list, const PeerId& peer) {
     return std::find(list.begin(), list.end(), peer) != list.end();
 }
 
-} // namespace
+} //namespace
 
 uint64_t placementScore(const Hash& fileId, uint32_t chunkIndex, const PeerId& peer) {
     std::array<uint8_t, 32 + 4 + 16> input{};
@@ -47,9 +47,7 @@ std::vector<PeerId> rankPeers(const Hash& fileId, uint32_t chunkIndex,
         scores[peer] = placementScore(fileId, chunkIndex, peer);
     }
     std::sort(ranked.begin(), ranked.end(), [&](const PeerId& a, const PeerId& b) {
-        if (scores[a] != scores[b]) {
-            return scores[a] > scores[b];
-        }
+        if (scores[a] != scores[b]) { return scores[a] > scores[b]; }
         return a < b;
     });
     return ranked;
@@ -58,9 +56,7 @@ std::vector<PeerId> rankPeers(const Hash& fileId, uint32_t chunkIndex,
 std::vector<PeerId> pickHolders(const Hash& fileId, uint32_t chunkIndex,
                                 const std::vector<PeerId>& peers, uint32_t replicas) {
     std::vector<PeerId> ranked = rankPeers(fileId, chunkIndex, peers);
-    if (ranked.size() > replicas) {
-        ranked.resize(replicas);
-    }
+    if (ranked.size() > replicas) { ranked.resize(replicas); }
     return ranked;
 }
 
@@ -69,9 +65,7 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
     std::vector<PeerId> alive = normalize(peers);
     uint32_t chunkCount = manifest.chunkCount();
 
-    if (replicas < 2) {
-        throw std::invalid_argument("need at least 2 replicas per chunk");
-    }
+    if (replicas < 2) { throw std::invalid_argument("need at least 2 replicas per chunk"); }
     if (alive.size() < static_cast<size_t>(replicas) + 1) {
         throw std::invalid_argument("not enough peers: need at least replicas + 1");
     }
@@ -79,7 +73,7 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
         throw std::invalid_argument(
             "a file needs at least 2 chunks to avoid one peer holding it all");
     }
-    // Every peer may hold at most chunkCount - 1 chunks, so the total slots must fit.
+    //leave at least one chunk off each peer
     if (static_cast<uint64_t>(replicas) * chunkCount >
         static_cast<uint64_t>(alive.size()) * (chunkCount - 1)) {
         throw std::invalid_argument("too few chunks for this many replicas and peers");
@@ -98,13 +92,10 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
         }
     }
 
-    // Fix any peer that holds every chunk. Peers are visited in sorted order, so the result
-    // is the same on every machine.
+    //move one chunk if a peer would hold the whole file
     for (const PeerId& full : alive) {
-        if (held[full] != chunkCount) {
-            continue;
-        }
-        // Try this peer's chunks from weakest claim (lowest score) to strongest.
+        if (held[full] != chunkCount) { continue; }
+        //try the weakest assigned chunk first
         std::vector<uint32_t> order(chunkCount);
         for (uint32_t i = 0; i < chunkCount; ++i) {
             order[i] = i;
@@ -112,22 +103,16 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
         std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
             uint64_t sa = placementScore(manifest.fileId, a, full);
             uint64_t sb = placementScore(manifest.fileId, b, full);
-            if (sa != sb) {
-                return sa < sb;
-            }
+            if (sa != sb) { return sa < sb; }
             return a < b;
         });
 
         bool fixed = false;
         for (uint32_t index : order) {
-            // Best-ranked peer that lacks this chunk and would not become a full holder.
+            //choose the best eligible replacement peer
             for (const PeerId& candidate : rankPeers(manifest.fileId, index, alive)) {
-                if (contains(plan.holders[index], candidate)) {
-                    continue;
-                }
-                if (held[candidate] + 1 >= chunkCount) {
-                    continue;
-                }
+                if (contains(plan.holders[index], candidate)) { continue; }
+                if (held[candidate] + 1 >= chunkCount) { continue; }
                 std::vector<PeerId>& list = plan.holders[index];
                 std::replace(list.begin(), list.end(), full, candidate);
                 --held[full];
@@ -135,9 +120,7 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
                 fixed = true;
                 break;
             }
-            if (fixed) {
-                break;
-            }
+            if (fixed) { break; }
         }
         if (!fixed) {
             throw std::invalid_argument("cannot place chunks so that no peer holds the whole file");
@@ -149,9 +132,7 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
 uint32_t chunksHeldBy(const FilePlacement& plan, const PeerId& peer) {
     uint32_t count = 0;
     for (const std::vector<PeerId>& list : plan.holders) {
-        if (contains(list, peer)) {
-            ++count;
-        }
+        if (contains(list, peer)) { ++count; }
     }
     return count;
 }
@@ -160,4 +141,4 @@ bool holdsWholeFile(const FilePlacement& plan, const PeerId& peer) {
     return !plan.holders.empty() && chunksHeldBy(plan, peer) == plan.holders.size();
 }
 
-} // namespace peyvand::storage
+} //namespace peyvand::storage

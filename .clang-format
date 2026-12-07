@@ -19,3 +19,7 @@ PointerAlignment: Left
 ReferenceAlignment: Left
 
 SortIncludes: CaseSensitive
+
+SpacesInLineCommentPrefix:
+  Minimum: 0
+  Maximum: 0

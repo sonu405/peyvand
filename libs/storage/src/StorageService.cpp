@@ -30,17 +30,13 @@ bool contains(const std::vector<PeerId>& list, const PeerId& peer) {
     return std::find(list.begin(), list.end(), peer) != list.end();
 }
 
-} // namespace
+} //namespace
 
 StorageService::StorageService(PeerId self, Network& network, MetadataDb& db, ChunkStore& store,
                                std::function<Millis()> clock, StorageConfig config) :
     self_(self), net_(network), db_(db), store_(store), clock_(std::move(clock)), config_(config) {
     if (config_.replicas < 2) { throw std::invalid_argument("need at least 2 replicas per chunk"); }
 }
-
-// ---------------------------------------------------------------------------------------------
-// sending helpers
-// ---------------------------------------------------------------------------------------------
 
 void StorageService::sendMessage(const PeerId& to, pb::StorageMessage& message) {
     message.set_version(kProtocolVersion);
@@ -55,12 +51,8 @@ void StorageService::broadcast(pb::StorageMessage& message) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// startup recovery
-// ---------------------------------------------------------------------------------------------
-
 void StorageService::recover() {
-    // 1. The database says we hold a chunk but the file is gone: forget it.
+    //forget database entries for missing chunks
     for (const Hash& fileId : db_.localFiles()) {
         for (uint32_t index : db_.localChunks(fileId)) {
             if (!store_.has(fileId, index)) {
@@ -69,8 +61,7 @@ void StorageService::recover() {
             }
         }
     }
-    // 2. A chunk is on disk but the database does not know it (crash between rename and
-    //    database write): adopt it, unless the manifest is known and says it is wrong.
+    //adopt disk chunks missing from the database
     for (const Hash& fileId : store_.listFiles()) {
         std::optional<FileManifest> manifest = db_.getManifest(fileId);
         for (uint32_t index : store_.list(fileId)) {
@@ -85,7 +76,7 @@ void StorageService::recover() {
             noteLocalHold(fileId, index);
         }
     }
-    // 3. Our own view must list us for every chunk we hold.
+    //record this peer as a holder for each local chunk
     for (const Hash& fileId : db_.localFiles()) {
         if (db_.hasFile(fileId)) {
             for (uint32_t index : db_.localChunks(fileId)) {
@@ -94,10 +85,6 @@ void StorageService::recover() {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// publishing
-// ---------------------------------------------------------------------------------------------
 
 PublishResult StorageService::publishFile(const std::filesystem::path& path) {
     PublishResult result;
@@ -159,7 +146,7 @@ std::optional<std::vector<uint8_t>> StorageService::loadChunkForSend(PublishJob&
         std::vector<uint8_t> data = readChunk(job.path, job.manifest, index);
         if (verifyChunk(job.manifest, index, data)) { return data; }
     } catch (const std::exception&) {}
-    job.status = PublishStatus::Failed; // the file changed or became unreadable while publishing
+    job.status = PublishStatus::Failed; //file changed or became unreadable
     return std::nullopt;
 }
 
@@ -227,7 +214,7 @@ std::optional<PeerId> StorageService::pickReplacement(const PublishJob& job, uin
     const ChunkJob& chunk = job.chunks[index];
     for (const PeerId& peer : rankPeers(job.manifest.fileId, index, net_.alivePeers())) {
         if (chunk.tried.count(peer) > 0) { continue; }
-        // Never give one peer every chunk of the file.
+        //keep at least one chunk off each peer
         if (chunksAssignedTo(job, peer) + 1 >= job.manifest.chunkCount()) { continue; }
         return peer;
     }
@@ -266,10 +253,6 @@ void StorageService::expireJobs(Millis now) {
         checkJob(job);
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// events from outside
-// ---------------------------------------------------------------------------------------------
 
 void StorageService::onMessage(const PeerId& from, std::span<const uint8_t> bytes) {
     if (from == self_) { return; }
@@ -313,7 +296,7 @@ void StorageService::onMessage(const PeerId& from, std::span<const uint8_t> byte
             break;
         }
     } catch (const std::exception&) {
-        ++rejected_; // a database or disk error while handling: drop the message, stay alive
+        ++rejected_; //drop the message and keep the service running
     }
 }
 
@@ -371,10 +354,6 @@ void StorageService::tick() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// read side
-// ---------------------------------------------------------------------------------------------
-
 std::vector<FileManifest> StorageService::availableFiles() const {
     std::vector<FileManifest> files;
     for (const Hash& fileId : db_.listFiles(FileState::Available)) {
@@ -397,16 +376,12 @@ std::optional<std::vector<uint8_t>> StorageService::readLocalChunk(const Hash& f
     if (!data) { return std::nullopt; }
     if (std::optional<FileManifest> manifest = db_.getManifest(fileId)) {
         if (!verifyChunk(*manifest, index, *data)) {
-            dropLocal(fileId, index); // our copy is damaged: do not serve it, do not claim it
+            dropLocal(fileId, index); //remove damaged data and its location claim
             return std::nullopt;
         }
     }
     return data;
 }
-
-// ---------------------------------------------------------------------------------------------
-// shared helpers
-// ---------------------------------------------------------------------------------------------
 
 void StorageService::noteLocalHold(const Hash& fileId, uint32_t index) {
     db_.markLocal(fileId, index);
@@ -459,7 +434,7 @@ bool StorageService::ingest(const pb::FileInfo& info) {
     }
     if (!manifest.isConsistent()) { return false; }
 
-    db_.addFile(manifest, FileState::Available); // returns false if we already know it: fine
+    db_.addFile(manifest, FileState::Available); //ignore duplicate manifests
     for (const pb::ChunkLocations& location : info.locations()) {
         if (location.chunk_index() >= manifest.chunkCount()) { continue; }
         for (const std::string& text : location.peers()) {
@@ -472,7 +447,7 @@ bool StorageService::ingest(const pb::FileInfo& info) {
     return true;
 }
 
-// Chunks we stored before we knew the manifest are checked against it now.
+//check chunks saved before their manifest arrived
 void StorageService::adoptLocalChunks(const FileManifest& manifest) {
     for (uint32_t index : db_.localChunks(manifest.fileId)) {
         std::optional<std::vector<uint8_t>> data;
@@ -485,10 +460,6 @@ void StorageService::adoptLocalChunks(const FileManifest& manifest) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// incoming messages
-// ---------------------------------------------------------------------------------------------
-
 void StorageService::onStoreChunk(const PeerId& from, const pb::StoreChunk& message) {
     pb::StorageMessage reply;
     pb::StorageAck* ack = reply.mutable_storage_ack();
@@ -500,7 +471,7 @@ void StorageService::onStoreChunk(const PeerId& from, const pb::StoreChunk& mess
     bool valid = fileId && hash && message.data().size() <= config_.maxChunkBytes &&
                  message.chunk_index() < config_.maxChunkCount;
     if (valid) {
-        // If we already know the manifest, the hash must be the one it lists.
+        //check the expected hash when the manifest is known
         if (std::optional<FileManifest> manifest = db_.getManifest(*fileId)) {
             valid = message.chunk_index() < manifest->chunkCount() &&
                     manifest->chunkHashes[message.chunk_index()] == *hash;
@@ -516,8 +487,8 @@ void StorageService::onStoreChunk(const PeerId& from, const pb::StoreChunk& mess
         PutResult result =
             store_.put(*fileId, message.chunk_index(), *hash, asSpan(message.data()));
         if (result == PutResult::Stored) {
-            noteLocalHold(*fileId, message.chunk_index()); // disk first, then the database
-            ack->set_status(pb::STATUS_OK);                // only now do we make the promise
+            noteLocalHold(*fileId, message.chunk_index()); //save bytes before metadata
+            ack->set_status(pb::STATUS_OK);                //ack after the save succeeds
         } else {
             ack->set_status(pb::STATUS_HASH_MISMATCH);
         }
@@ -542,7 +513,7 @@ void StorageService::onStorageAck(const PeerId& from, const pb::StorageAck& mess
 
     bool wasPending = chunk.pending.erase(from) > 0;
     if (!wasPending && chunk.tried.count(from) == 0) {
-        return; // we never asked this peer: ignore the claim
+        return; //ignore claims we did not request
     }
     if (message.status() == pb::STATUS_OK) {
         chunk.confirmed.insert(from);
@@ -574,7 +545,7 @@ void StorageService::onManifestRequest(const PeerId& from) {
 
 void StorageService::onManifestResponse(const PeerId& from, const pb::ManifestResponse& message) {
     if (!sync_.active || sync_.source != from) {
-        return; // we did not ask this peer
+        return; //ignore unrequested responses
     }
     sync_.active = false;
     for (const pb::FileInfo& info : message.files()) {
@@ -610,7 +581,7 @@ void StorageService::onChunkData(const PeerId& from, const pb::ChunkData& messag
     uint32_t index = message.chunk_index();
     auto it = fetches_.find({*fileId, index});
     if (it == fetches_.end() || it->second.source != from) {
-        return; // we did not ask this peer for this chunk
+        return; //ignore data we did not request
     }
     std::set<PeerId> tried = it->second.tried;
     fetches_.erase(it);
@@ -627,15 +598,15 @@ void StorageService::onChunkData(const PeerId& from, const pb::ChunkData& messag
                 pb::StorageMessage held;
                 held.mutable_chunk_held()->set_file_id(message.file_id());
                 held.mutable_chunk_held()->set_chunk_index(index);
-                broadcast(held); // announce only after the chunk is verified and saved
+                broadcast(held); //announce only verified saved chunks
                 good = true;
             }
         } catch (const std::exception&) {
-            return; // disk problem: the periodic re-check will try again
+            return; //retry during a later rebalance
         }
     }
     if (!good) {
-        startFetch(*fileId, index, std::move(tried)); // bad or missing data: try another replica
+        startFetch(*fileId, index, std::move(tried)); //try another replica
     }
 }
 
@@ -661,10 +632,6 @@ void StorageService::onChunkReleased(const PeerId& from, const pb::ChunkReleased
     rebalanceFile(*fileId, message.chunk_index());
 }
 
-// ---------------------------------------------------------------------------------------------
-// fetching, syncing, rebalancing
-// ---------------------------------------------------------------------------------------------
-
 void StorageService::startFetch(const Hash& fileId, uint32_t index, std::set<PeerId> tried) {
     FetchKey key{fileId, index};
     std::vector<PeerId> alive = net_.alivePeers();
@@ -676,7 +643,7 @@ void StorageService::startFetch(const Hash& fileId, uint32_t index, std::set<Pee
         }
     }
     if (!source) {
-        fetches_.erase(key); // nobody to ask right now; the periodic re-check will try again
+        fetches_.erase(key); //retry during a later rebalance
         return;
     }
     tried.insert(*source);
@@ -705,7 +672,7 @@ void StorageService::trySyncFromNextPeer() {
         sendMessage(peer, message);
         return;
     }
-    sync_.active = false; // nobody left to ask
+    sync_.active = false; //no other peer is available
 }
 
 void StorageService::rebalance() {
@@ -714,10 +681,7 @@ void StorageService::rebalance() {
     }
 }
 
-// Compares what the placement rule says with what this peer actually holds:
-//   assigned to us but missing  -> fetch it from a confirmed holder
-//   held but no longer ours     -> delete it, but only once every peer the rule now names
-//                                  has CONFIRMED holding it
+//match local chunks to the current placement plan
 void StorageService::rebalanceFile(const Hash& fileId, std::optional<uint32_t> onlyIndex) {
     std::optional<FileManifest> manifest = db_.getManifest(fileId);
     if (!manifest || db_.getState(fileId) != FileState::Available) { return; }
@@ -727,7 +691,7 @@ void StorageService::rebalanceFile(const Hash& fileId, std::optional<uint32_t> o
     try {
         plan = planFile(*manifest, alive, config_.replicas);
     } catch (const std::invalid_argument&) {
-        return; // too few peers to apply the rule: keep everything as it is
+        return; //wait until enough peers are available
     }
 
     uint32_t begin = onlyIndex ? *onlyIndex : 0;
@@ -758,4 +722,4 @@ void StorageService::rebalanceFile(const Hash& fileId, std::optional<uint32_t> o
     }
 }
 
-} // namespace peyvand::storage
+} //namespace peyvand::storage
