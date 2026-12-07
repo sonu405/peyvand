@@ -1,4 +1,6 @@
 #include "Peer.hpp"
+#include "StorageNode.hpp"
+#include "commands.hpp"
 #include <CLI/CLI.hpp>
 #include <Migrations.hpp>
 #include <peyvand/messages.pb.h>
@@ -40,6 +42,8 @@ int main(int argc, char** argv) {
 
         asio::io_context ctx;
         Peer peer(ctx, port, db);
+        StorageNode storage(peer, data_dir / "storage");
+        storage.recover();
 
         peer.loadKnownPeers();
         //  ---- Bootstrapping candidates ----
@@ -63,8 +67,22 @@ int main(int argc, char** argv) {
         asio::co_spawn(ctx, peer.probeLoop(), asio::detached);
         asio::co_spawn(ctx, peer.heartBeatsLoop(), asio::detached);
         asio::co_spawn(ctx, peer.pexLoop(), asio::detached);
-        asio::co_spawn(ctx, peer.reliableLoop(), asio::detached);  // Stage 2: timeouts/retransmit
-        asio::co_spawn(ctx, peer.chatTestLoop(), asio::detached);  // Stage 2 demo (baad mein hata sakte)
+        asio::co_spawn(ctx, peer.reliableLoop(), asio::detached); // Stage 2: timeouts/retransmit
+        asio::co_spawn(ctx, peer.chatTestLoop(),
+                       asio::detached); // Stage 2 demo (baad mein hata sakte)
+        asio::co_spawn(
+            ctx,
+            [&storage]() -> asio::awaitable<void> {
+                asio::steady_timer timer(co_await asio::this_coro::executor);
+                for (;;) {
+                    timer.expires_after(std::chrono::milliseconds(500));
+                    auto [error] = co_await timer.async_wait(asio::as_tuple(asio::use_awaitable));
+                    if (error) co_return;
+                    storage.tick();
+                }
+            },
+            asio::detached);
+        asio::co_spawn(ctx, commandLoop(ctx, peer, storage), asio::detached);
         ctx.run();
     } catch (const std::exception& e) {
         spdlog::critical("fatal: {}", e.what());

@@ -52,12 +52,14 @@ class Peer {
     bool sendChannel(const PeerID& to, ChannelMux::Channel channel, std::string_view message);
 
     template <std::derived_from<google::protobuf::Message> Msg>
-    void sendPacket(const asio::ip::udp::endpoint& to, peyvand::MessageType type, const Msg& body) {
+    void sendPacket(const asio::ip::udp::endpoint& to, peyvand::MessageType type, const Msg& body,
+                    uint32_t session_id) {
         peyvand::Packet pkt;
         pkt.set_id(nextId_++);
         pkt.set_sender_id(std::string(reinterpret_cast<const char*>(peerId_.bytes().data()),
                                       peerId_.bytes().size()));
         pkt.set_type(type);
+        pkt.set_session_id(session_id);
 
         if (!body.SerializeToString(pkt.mutable_payload())) {
             spdlog::error("failed to serialize payload");
@@ -114,6 +116,9 @@ class Peer {
 
     // Getters
     SQLite::Database& db();
+    const PeerID& peerId() const {
+        return peerId_;
+    }
 
     // Attributes
     PeerBook::Book peerBook;
