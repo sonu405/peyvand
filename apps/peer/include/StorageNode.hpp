@@ -1,14 +1,19 @@
 #pragma once
 
-#include "Peer.hpp"
+#include "PeerID.hpp"
 #include <ChunkStore.hpp>
 #include <MetadataDb.hpp>
 #include <StorageService.hpp>
 
+#include <asio/awaitable.hpp>
+
+#include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <vector>
 
-// Bridges the peer application's membership/reliable-message APIs to storage.
+class Peer;
+
 class StorageNode final : public peyvand::storage::Network {
   public:
     StorageNode(Peer& peer, const std::filesystem::path& storageRoot);

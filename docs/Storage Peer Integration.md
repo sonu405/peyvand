@@ -98,9 +98,9 @@ input, so it waits asynchronously without blocking networking. It accepts:
   `publish` to check an active publish job.
 - `quit` / `exit`: send graceful leave messages, save known peers, and stop the event loop.
 
-The local helper `lower()` makes hash-prefix matching case-insensitive. `startsWith()` checks a
-prefix without allocating another hash string. `matchingFiles()` filters the service's available
-manifest list by that prefix. `printHelp()` prints usage and command descriptions.
+The local helper `lower()` makes hash-prefix matching case-insensitive. `matchingFiles()` filters
+the service's available manifest list by that prefix. `publishStatusName()` converts a publish
+status to the short label shown by the commands. `printHelp()` prints usage and command descriptions.
 
 ### Startup and build wiring
 

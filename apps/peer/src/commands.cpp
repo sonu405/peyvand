@@ -1,7 +1,7 @@
 #include "commands.hpp"
+#include "Peer.hpp"
+#include "StorageNode.hpp"
 
-#include <Chunker.hpp>
-#include <Placement.hpp>
 #include <Sha256.hpp>
 
 #include <asio/as_tuple.hpp>
@@ -15,7 +15,9 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -25,20 +27,31 @@ std::string lower(std::string value) {
     return value;
 }
 
-bool startsWith(const std::string& value, const std::string& prefix) {
-    return value.size() >= prefix.size() && value.compare(0, prefix.size(), prefix) == 0;
-}
-
 std::vector<peyvand::storage::FileManifest> matchingFiles(StorageNode& storage,
-                                                          const std::string& prefix) {
+                                                          std::string_view prefix) {
+    const std::string normalizedPrefix = lower(std::string(prefix));
     auto files = storage.service().availableFiles();
-    files.erase(std::remove_if(files.begin(), files.end(),
-                               [&](const auto& file) {
-                                   return !startsWith(peyvand::storage::toHex(file.fileId),
-                                                      lower(prefix));
-                               }),
+    files.erase(std::remove_if(
+                    files.begin(), files.end(),
+                    [&](const auto& file) {
+                        return !peyvand::storage::toHex(file.fileId).starts_with(normalizedPrefix);
+                    }),
                 files.end());
     return files;
+}
+
+const char* publishStatusName(peyvand::storage::PublishStatus status) {
+    switch (status) {
+    case peyvand::storage::PublishStatus::Unknown:
+        return "unknown";
+    case peyvand::storage::PublishStatus::InProgress:
+        return "in progress";
+    case peyvand::storage::PublishStatus::Complete:
+        return "complete";
+    case peyvand::storage::PublishStatus::Failed:
+        return "failed";
+    }
+    return "unknown";
 }
 
 void printHelp() {
@@ -53,7 +66,7 @@ void printHelp() {
                  "  quit                 stop the peer\n";
 }
 
-} // namespace
+} //namespace
 
 asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, StorageNode& storage) {
     asio::posix::stream_descriptor input(co_await asio::this_coro::executor, ::dup(STDIN_FILENO));
@@ -122,19 +135,11 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                     std::cout << "File ID must contain 64 hexadecimal characters.\n";
                     continue;
                 }
-                switch (storage.service().publishStatus(*hash)) {
-                case peyvand::storage::PublishStatus::Unknown:
+                const auto status = storage.service().publishStatus(*hash);
+                if (status == peyvand::storage::PublishStatus::Unknown) {
                     std::cout << "This peer has no publish job for " << prefix << ".\n";
-                    break;
-                case peyvand::storage::PublishStatus::InProgress:
-                    std::cout << prefix << ": publishing is in progress.\n";
-                    break;
-                case peyvand::storage::PublishStatus::Complete:
-                    std::cout << prefix << ": publishing is complete.\n";
-                    break;
-                case peyvand::storage::PublishStatus::Failed:
-                    std::cout << prefix << ": publishing failed.\n";
-                    break;
+                } else {
+                    std::cout << prefix << ": publishing is " << publishStatusName(status) << ".\n";
                 }
                 continue;
             }
@@ -146,13 +151,9 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
             for (const auto& file : files) {
                 const auto id = peyvand::storage::toHex(file.fileId);
                 if (command == "status") {
-                    const auto status = storage.service().publishStatus(file.fileId);
-                    const char* label = "unknown";
-                    if (status == peyvand::storage::PublishStatus::InProgress)
-                        label = "in progress";
-                    if (status == peyvand::storage::PublishStatus::Complete) label = "complete";
-                    if (status == peyvand::storage::PublishStatus::Failed) label = "failed";
-                    std::cout << id << ": publish status is " << label << '\n';
+                    std::cout << id << ": publish status is "
+                              << publishStatusName(storage.service().publishStatus(file.fileId))
+                              << '\n';
                 } else {
                     std::cout << id << " (" << file.name << ")\n";
                     for (uint32_t index = 0; index < file.chunkCount(); ++index) {
