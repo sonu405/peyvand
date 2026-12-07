@@ -20,26 +20,26 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
     spdlog::info("ID: {} Handling requests on {}:{}!!", peerId_.short_tag(),
                  socket_.local_endpoint().address().to_string(), socket_.local_endpoint().port());
 
-    // true --> bypass gate, go to dispatch handler
+    //true --> bypass gate, go to dispatch handler
     dispatcher_.setGate(
         [this](const udp::endpoint& from, const PeerID& sender, const peyvand::Packet& pkt) {
             const auto type = pkt.type();
 
             if (type == peyvand::MESSAGE_TYPE_SYN || type == peyvand::MESSAGE_TYPE_SYN_ACK)
-                return true; // handshake bypasses the gate
+                return true; //handshake bypasses the gate
 
-            // touch validates that the pkt came from established connection
-            // It also updates the last_seen.
+            //touch validates that the pkt came from established connection
+            //It also updates the last_seen.
             if (peerBook.touch(sender, from, pkt.session_id())) { return true; }
 
-            // Not established. Never answer a RESET with a RESET.
+            //Not established. Never answer a RESET with a RESET.
             if (type != peyvand::MESSAGE_TYPE_RESET)
                 sendPacket(from, peyvand::MESSAGE_TYPE_RESET, peyvand::Reset{}, pkt.session_id());
 
             return false;
         });
 
-    // register handlers
+    //register handlers
     dispatcher_.on(peyvand::MESSAGE_TYPE_PING,
                    [this](const auto& from, const PeerID& sender, const peyvand::Packet& pkt) {
                        peyvand::Ping ping;
@@ -61,13 +61,13 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_SYN, [this](const auto& from, const PeerID& sender,
                                                      const peyvand::Packet& pkt) {
-        if (sender == peerId_) return; // peer finding itself in bootstrap file
+        if (sender == peerId_) return; //peer finding itself in bootstrap file
 
-        // adding to known peers
+        //adding to known peers
         auto now = std::chrono::steady_clock::now();
         const bool wasEstablished = peerBook.isEstablished(sender);
 
-        peerBook.removeCandidate(from); // remove if one sending the SYN is in our candidate list.
+        peerBook.removeCandidate(from); //remove if one sending the SYN is in our candidate list.
         peerBook.updateToKnown(sender, from, now);
         peerBook.updateToEstablished(sender, from, now, pkt.session_id());
         if (!wasEstablished) notifyPeerUp(sender);
@@ -86,7 +86,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
             return;
         }
 
-        // Sending PEX request
+        //Sending PEX request
         peyvand::PexRequest pexReq;
         sendPacket(from, peyvand::MESSAGE_TYPE_PEX_REQUEST, pexReq, pkt.session_id());
         spdlog::info("sending PEX request to: {}", sender.short_tag());
@@ -138,7 +138,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
         int n = 0;
         for (const auto& r : resp.peers()) {
 
-            // bound what we accept
+            //bound what we accept
             if (++n > static_cast<int>(kPexMax)) break;
 
             const auto& s = r.peer_id();
@@ -156,19 +156,19 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
         }
     });
 
-    // ---- Stage 2: reliable transport (Selective Repeat) ----
+    //---- Stage 2: reliable transport (Selective Repeat) ----
     reliable_.emplace(
-        // DATA bhejo: PeerID -> established endpoint -> sendPacket
+        //DATA bhejo: PeerID -> established endpoint -> sendPacket
         [this](const PeerID& to, const peyvand::Data& d) {
             if (const auto* s = peerBook.session(to))
                 sendPacket(s->endpoint, peyvand::MESSAGE_TYPE_DATA, d, s->session_id);
         },
-        // ACK bhejo
+        //ACK bhejo
         [this](const PeerID& to, const peyvand::Ack& a) {
             if (const auto* s = peerBook.session(to))
                 sendPacket(s->endpoint, peyvand::MESSAGE_TYPE_ACK, a, s->session_id);
         },
-        // In-order reliable frames are reassembled and dispatched by channel.
+        //In-order reliable frames are reassembled and dispatched by channel.
         [this](const PeerID& from, const std::string& frame) { mux_.onFrame(from, frame); });
 
     onChannel(ChannelMux::kChat, [](const PeerID& from, std::string message) {
@@ -209,6 +209,7 @@ void Peer::notifyPeerUp(const PeerID& id) {
                           id.short_tag());
         }
     }
+    sendChannel(id, ChannelMux::kChat, "hello from " + peerId_.short_tag());
 }
 
 void Peer::notifyPeerDown(const PeerID& id) {
@@ -247,29 +248,11 @@ awaitable<void> Peer::reliableLoop() {
     asio::steady_timer timer(co_await asio::this_coro::executor);
 
     for (;;) {
-        timer.expires_after(std::chrono::milliseconds(100)); // har 100ms timeout-check
+        timer.expires_after(std::chrono::milliseconds(100)); //har 100ms timeout-check
         auto [ec] = co_await timer.async_wait(asio::as_tuple(asio::use_awaitable));
         if (ec) co_return;
 
         if (reliable_) reliable_->tick();
-    }
-}
-
-awaitable<void> Peer::chatTestLoop() {
-    asio::steady_timer timer(co_await asio::this_coro::executor);
-    int n = 0;
-
-    for (;;) {
-        timer.expires_after(std::chrono::seconds(1));
-        auto [ec] = co_await timer.async_wait(asio::as_tuple(asio::use_awaitable));
-        if (ec) co_return;
-
-        // demo: har established peer ko ek reliable message bhejo
-        for (const auto& [id, peer] : peerBook.established()) {
-            sendChannel(id, ChannelMux::kChat,
-                        "hello " + std::to_string(n) + " from " + peerId_.short_tag());
-        }
-        ++n;
     }
 }
 
@@ -283,7 +266,7 @@ awaitable<void> Peer::handleReq() {
                                                            asio::as_tuple(asio::use_awaitable));
 
         if (ec) {
-            if (ec == asio::error::operation_aborted) co_return; // socket closed or ctx stopping
+            if (ec == asio::error::operation_aborted) co_return; //socket closed or ctx stopping
             spdlog::warn("receive error: {}", ec.message());
             continue;
         }
@@ -296,7 +279,7 @@ awaitable<void> Peer::handleReq() {
             continue;
         }
 
-        dispatcher_.dispatch(from, pkt); // checks if from established peer
+        dispatcher_.dispatch(from, pkt); //checks if from established peer
     }
 }
 
@@ -306,7 +289,7 @@ asio::awaitable<void> Peer::probeLoop() {
     for (;;) {
         timer.expires_after(kTick);
         auto [ec] = co_await timer.async_wait(asio::as_tuple(asio::use_awaitable));
-        if (ec) co_return; // cancelled on shutdown
+        if (ec) co_return; //cancelled on shutdown
 
         for (const auto& id : peerBook.expireEstablished(Peer::kSessionTimeout)) {
             notifyPeerDown(id);
@@ -344,7 +327,7 @@ awaitable<void> Peer::pexLoop() {
     asio::steady_timer timer(co_await asio::this_coro::executor);
 
     for (;;) {
-        // jitter so peers don't request in lockstep: kPexInterval +/- 5 s
+        //jitter so peers don't request in lockstep: kPexInterval +/- 5 s
         timer.expires_after(kPexInterval + jitter());
         auto [ec] = co_await timer.async_wait(asio::as_tuple(asio::use_awaitable));
         if (ec) co_return;
@@ -364,14 +347,14 @@ PeerID Peer::load_or_create_identity(SQLite::Database& db) {
         const auto col = sel.getColumn(0);
         const std::span<const uint8_t> blob{static_cast<const uint8_t*>(col.getBlob()),
                                             static_cast<std::size_t>(col.getBytes())};
-        auto id = PeerID::from_bytes(blob); // validates length
+        auto id = PeerID::from_bytes(blob); //validates length
 
         if (!id) { throw std::runtime_error("stored peer_id is corrupt"); }
         tx.commit();
         return *id;
     }
 
-    const PeerID id = PeerID::generate(); // only reached on first run
+    const PeerID id = PeerID::generate(); //only reached on first run
     SQLite::Statement ins(db, "INSERT INTO identity (id, peer_id) VALUES (1, ?1)");
     ins.bind(1, id.bytes().data(), static_cast<int>(id.bytes().size()));
     ins.exec();
@@ -383,7 +366,7 @@ std::optional<asio::ip::udp::endpoint> Peer::parse_bootstrap_line(std::string_vi
     if (auto hash = line.find('#'); hash != std::string_view::npos) line = line.substr(0, hash);
 
     const auto first = line.find_first_not_of(" \t\r");
-    if (first == std::string_view::npos) return std::nullopt; // blank or comment
+    if (first == std::string_view::npos) return std::nullopt; //blank or comment
     line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
 
     const auto colon = line.rfind(':');
