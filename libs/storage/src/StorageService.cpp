@@ -102,8 +102,24 @@ PublishResult StorageService::publishFile(const std::filesystem::path& path) {
         result.error = "file is too large for the configured limits";
         return result;
     }
-    if (db_.hasFile(manifest.fileId)) {
-        result.error = "this file is already known";
+    auto existingJob = jobs_.find(manifest.fileId);
+    if (existingJob != jobs_.end()) {
+        if (existingJob->second.status != PublishStatus::Failed) {
+            result.error = "this peer already has a publish job for this file";
+            return result;
+        }
+        jobs_.erase(existingJob);
+    }
+
+    if (std::optional<FileManifest> knownManifest = db_.getManifest(manifest.fileId)) {
+        if (knownManifest->fileSize != manifest.fileSize ||
+            knownManifest->chunkSize != manifest.chunkSize ||
+            knownManifest->chunkHashes != manifest.chunkHashes) {
+            result.error = "the local file does not match the known manifest";
+            return result;
+        }
+    } else if (db_.hasFile(manifest.fileId)) {
+        result.error = "the known file has no manifest";
         return result;
     }
     FilePlacement plan;

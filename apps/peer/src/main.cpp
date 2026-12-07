@@ -14,8 +14,8 @@
 
 int main(int argc, char** argv) {
     GOOGLE_PROTOBUF_VERIFY_VERSION;
-    // spdlog::cfg::load_env_levels(); // then run: SPDLOG_LEVEL=debug ./peyvand_peer ...
-    // spdlog::set_level(spdlog::level::debug);
+    //spdlog::cfg::load_env_levels(); // then run: SPDLOG_LEVEL=debug ./peyvand_peer ...
+    //spdlog::set_level(spdlog::level::debug);
 
     CLI::App app{"peyvand peer"};
     std::string data_dir_arg;
@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
         SQLite::Database db((data_dir / "database.sqlite").string(),
                             SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
 
-        migrate(db); // schema guaranteed up to date
+        migrate(db); //schema guaranteed up to date
 
         asio::io_context ctx;
         Peer peer(ctx, port, db);
@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
         storage.recover();
 
         peer.loadKnownPeers();
-        //  ---- Bootstrapping candidates ----
+        //---- Bootstrapping candidates ----
         if (!bootstrap_file_path.empty()) {
             for (const auto& ep : peer.load_bootstrap_file(bootstrap_file_path)) {
                 peer.peerBook.addCandidate(ep);
@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
         signals.async_wait([&](const asio::error_code& error, int signal_number) {
             if (error) return;
             spdlog::info("signal {} received, stopping", signal_number);
-            peer.GoodbyeAll(); // synchronous sends, before anything is torn down
+            peer.GoodbyeAll(); //synchronous sends, before anything is torn down
             peer.saveKnownPeers();
 
             ctx.stop();
@@ -67,9 +67,7 @@ int main(int argc, char** argv) {
         asio::co_spawn(ctx, peer.probeLoop(), asio::detached);
         asio::co_spawn(ctx, peer.heartBeatsLoop(), asio::detached);
         asio::co_spawn(ctx, peer.pexLoop(), asio::detached);
-        asio::co_spawn(ctx, peer.reliableLoop(), asio::detached); // Stage 2: timeouts/retransmit
-        asio::co_spawn(ctx, peer.chatTestLoop(),
-                       asio::detached); // Stage 2 demo (baad mein hata sakte)
+        asio::co_spawn(ctx, peer.reliableLoop(), asio::detached); //Stage 2: timeouts/retransmit
         asio::co_spawn(
             ctx,
             [&storage]() -> asio::awaitable<void> {

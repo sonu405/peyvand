@@ -29,7 +29,7 @@ class Peer {
     static constexpr int kMaxAttempts = 5;
     static constexpr auto kHeartbeatInterval = std::chrono::seconds(2);
     static constexpr auto kSessionTimeout = std::chrono::seconds(10);
-    // maximum Peers in each response to Peer Exchange Request (PEX)
+    //maximum Peers in each response to Peer Exchange Request (PEX)
     static constexpr int kPexMax = 20;
     static constexpr auto kPexInterval = std::chrono::seconds(30);
 
@@ -39,12 +39,11 @@ class Peer {
     awaitable<void> heartBeatsLoop();
     awaitable<void> pexLoop();
 
-    // Stage 2 -- reliable transport
-    awaitable<void> reliableLoop(); // periodically tick() -> timeouts/retransmit
-    awaitable<void> chatTestLoop(); // demo: har few sec har established peer ko reliable message
+    //Stage 2 -- reliable transport
+    awaitable<void> reliableLoop(); //periodically tick() -> timeouts/retransmit
     void reliableSend(const PeerID& to, const std::string& msg);
 
-    // Listeners observe future established-peer membership transitions.
+    //Listeners observe future established-peer membership transitions.
     void addPeerUpListener(PeerListener listener);
     void addPeerDownListener(PeerListener listener);
 
@@ -114,13 +113,13 @@ class Peer {
     void loadKnownPeers();
     void saveKnownPeers();
 
-    // Getters
+    //Getters
     SQLite::Database& db();
     const PeerID& peerId() const {
         return peerId_;
     }
 
-    // Attributes
+    //Attributes
     PeerBook::Book peerBook;
 
   private:
@@ -133,12 +132,12 @@ class Peer {
     udp::socket socket_;
     Dispatcher dispatcher_;
     ChannelMux mux_;
-    std::optional<ReliableTransport> reliable_; // Stage 2 (constructor mein emplace hota)
+    std::optional<ReliableTransport> reliable_; //Stage 2 (constructor mein emplace hota)
 
     std::vector<PeerListener> peerUpListeners_;
     std::vector<PeerListener> peerDownListeners_;
 
-    // Packet id's
+    //Packet id's
     uint64_t nextId_ = 1;
 
     PeerID load_or_create_identity(SQLite::Database& db);
