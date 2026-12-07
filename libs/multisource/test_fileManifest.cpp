@@ -6,7 +6,7 @@
 #include <cmath>
 
 using namespace std;
-#include "fileManifest.h"
+#include "fileManifest.hpp"
 // struct FileManifest {
 //     string name; 
 //     uint64_t filesize;  //total size of file without chunks

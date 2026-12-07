@@ -2,7 +2,7 @@
 #include <chrono>
 #include <iostream>
 #include <vector>
-#include "fakeNetwork.h"
+#include "fakeNetwork.hpp"
 
 using namespace std;
 using namespace std::chrono;

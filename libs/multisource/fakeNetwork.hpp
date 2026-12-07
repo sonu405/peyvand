@@ -6,9 +6,9 @@
 #include<cassert>
 #include<thread>
 #include<algorithm>
-#include"fileManifest.h"
-#include"test.h"
-#include"ChunkSource.h"
+#include"fileManifest.hpp"
+#include"test.hpp"
+#include"ChunkSource.hpp"
 
 //here we define the states of peer we mentioned in ChunkSOurce.h
 struct PeerState {
@@ -52,6 +52,7 @@ public:
                 std::this_thread::sleep_for(std::chrono::milliseconds(peers[peer].delay_ms));
             }
             //if chunk is corrupt
+            // flipped bits of curropt chunk so checksum detects it.
             if(peers[peer].corrupt) {
                 auto data = make_chunk_data(chunk, manifest.chunklength(chunk));
                 data[0] ^= 0xFF; //corrupt first byte

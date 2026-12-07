@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "fileManifest.h"
+#include "fileManifest.hpp"
 
 inline std::vector<uint8_t> make_chunk_data(uint32_t chunk, uint32_t length) {
     std::vector<uint8_t> data(length);
