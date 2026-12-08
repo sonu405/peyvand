@@ -6,16 +6,18 @@
 #include <StorageService.hpp>
 
 #include <asio/awaitable.hpp>
-
+#include<functional> // added by hamza for donwloader
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <vector>
 
 class Peer;
 
 class StorageNode final : public peyvand::storage::Network {
   public:
+    std::function<bool(const PeerID&, const std::string&)> chunkInterceptor; // added by hamza for donwloader
     StorageNode(Peer& peer, const std::filesystem::path& storageRoot);
 
     std::vector<peyvand::storage::PeerId> alivePeers() const override;

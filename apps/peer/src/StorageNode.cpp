@@ -4,6 +4,7 @@
 #include <Peer.hpp>
 #include <spdlog/spdlog.h>
 
+#include<functional>
 #include <algorithm>
 #include <chrono>
 #include <span>
@@ -22,6 +23,7 @@ StorageNode::StorageNode(Peer& peer, const std::filesystem::path& storageRoot) :
             std::chrono::steady_clock::now().time_since_epoch());
     }) {
     peer_.onChannel(ChannelMux::kStorage, [this](const PeerID& from, std::string bytes) {
+        if (chunkInterceptor && chunkInterceptor(from, bytes)) return; //added by hamza for donwloader
         const auto* data = reinterpret_cast<const uint8_t*>(bytes.data());
         service_.onMessage(toStorageId(from), std::span<const uint8_t>(data, bytes.size()));
     });
