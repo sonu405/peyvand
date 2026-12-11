@@ -113,7 +113,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_PEX_REQUEST, [this](const auto& from, const PeerID& sender,
-                                                             const peyvand::Packet& pkt) {
+                                                         const peyvand::Packet& pkt) {
         peyvand::PexResponse resp;
         for (const auto& [id, s] : peerBook.established()) {
             if (id == sender) continue;
@@ -125,8 +125,8 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
             r->set_ipv4(s.endpoint.address().to_v4().to_uint());
             r->set_port(s.endpoint.port());
 
-            sendPacket(from, peyvand::MESSAGE_TYPE_PEX_RESPONSE, resp, pkt.session_id());
         }
+        sendPacket(from, peyvand::MESSAGE_TYPE_PEX_RESPONSE, resp, pkt.session_id());  
     });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_PEX_RESPONSE, [this](const auto& /*from*/,
@@ -416,7 +416,7 @@ void Peer::GoodbyeAll() {
     peyvand::Leave leave;
 
     for (const auto& [id, session] : peerBook.established())
-        sendPacketSync(session.endpoint, peyvand::MESSAGE_TYPE_LEAVE, leave);
+        sendPacketSync(session.endpoint, peyvand::MESSAGE_TYPE_LEAVE, leave, session.session_id); 
 }
 
 SQLite::Database& Peer::db() {

@@ -79,12 +79,13 @@ class Peer {
 
     template <std::derived_from<google::protobuf::Message> Msg>
     bool sendPacketSync(const asio::ip::udp::endpoint& to, peyvand::MessageType type,
-                        const Msg& body) {
+                        const Msg& body, uint32_t session_id)  { //added session id
         peyvand::Packet pkt;
         pkt.set_id(nextId_++);
         pkt.set_sender_id(std::string(reinterpret_cast<const char*>(peerId_.bytes().data()),
                                       peerId_.bytes().size()));
         pkt.set_type(type);
+        pkt.set_session_id(session_id);
 
         if (!body.SerializeToString(pkt.mutable_payload())) {
             spdlog::error("failed to serialize payload");

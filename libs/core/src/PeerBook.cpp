@@ -191,15 +191,26 @@ size_t PeerBook::Book::loadKnownAsCandidates(SQLite::Database& db, size_t maxRow
     return added;
 }
 
+// bool PeerBook::Book::touch(const PeerID& id, const Endpoint& ep, const uint32_t session_id) {
+//     auto it = established_.find(id);
+//     if (it == established_.end() || it->second.endpoint != ep) return false;
+//     it->second.last_seen = Clock::now();
+
+//     // session_id == 0 -- not allowed or a knwon peer with different session id.
+//     // It would be forced to be dropped.
+//     // WE can optionally send it a RESET.
+//     if (session_id == 0 || session_id != it->second.session_id) return false;
+
+//     return true;
+// }
+
 bool PeerBook::Book::touch(const PeerID& id, const Endpoint& ep, const uint32_t session_id) {
     auto it = established_.find(id);
     if (it == established_.end() || it->second.endpoint != ep) return false;
-    it->second.last_seen = Clock::now();
 
-    // session_id == 0 -- not allowed or a knwon peer with different session id.
-    // It would be forced to be dropped.
-    // WE can optionally send it a RESET.
+    // session_id == 0 -- not allowed or a known peer with different session id.
     if (session_id == 0 || session_id != it->second.session_id) return false;
 
+    it->second.last_seen = Clock::now();   // only after the session is validated
     return true;
 }
