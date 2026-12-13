@@ -44,6 +44,12 @@ class Peer {
 
     void addPeerUpListener(Signal<PeerID>::Slot s);
     void addPeerDownListener(Signal<PeerID>::Slot s);
+    Signal<PeerID>& peerUpSignal() {
+        return peerUp_;
+    }
+    Signal<PeerID>& peerDownSignal() {
+        return peerDown_;
+    }
 
     void onChannel(ChannelMux::Channel channel, ChannelMux::MessageHandler handler);
     bool sendChannel(const PeerID& to, ChannelMux::Channel channel, std::string_view message);

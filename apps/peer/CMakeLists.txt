@@ -3,7 +3,7 @@ find_package(fmt CONFIG REQUIRED)
 add_executable(peyvand_peer
     src/main.cpp
     src/peer.cpp
-    src/StorageNode.cpp
+    src/PeerNetwork.cpp
     src/commands.cpp
 )
 

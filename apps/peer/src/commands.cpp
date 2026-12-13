@@ -1,6 +1,6 @@
 #include "commands.hpp"
 #include "Peer.hpp"
-#include "StorageNode.hpp"
+#include <Storage.hpp>
 
 #include <Sha256.hpp>
 
@@ -27,10 +27,10 @@ std::string lower(std::string value) {
     return value;
 }
 
-std::vector<peyvand::storage::FileManifest> matchingFiles(StorageNode& storage,
+std::vector<peyvand::storage::FileManifest> matchingFiles(peyvand::storage::Storage& storage,
                                                           std::string_view prefix) {
     const std::string normalizedPrefix = lower(std::string(prefix));
-    auto files = storage.service().availableFiles();
+    auto files = storage.availableFiles();
     files.erase(std::remove_if(
                     files.begin(), files.end(),
                     [&](const auto& file) {
@@ -54,11 +54,26 @@ const char* publishStatusName(peyvand::storage::PublishStatus status) {
     return "unknown";
 }
 
+const char* downloadStatusName(peyvand::storage::DownloadStatus status) {
+    switch (status) {
+    case peyvand::storage::DownloadStatus::Unknown:
+        return "unknown";
+    case peyvand::storage::DownloadStatus::InProgress:
+        return "in progress";
+    case peyvand::storage::DownloadStatus::Complete:
+        return "complete";
+    case peyvand::storage::DownloadStatus::Failed:
+        return "failed";
+    }
+    return "unknown";
+}
+
 void printHelp() {
     std::cout << "Commands:\n"
                  "  help                 show this help\n"
                  "  peers                show established peers\n"
                  "  publish <path>       publish a file\n"
+                 "  download <id> <path> download a file to a path\n"
                  "  files                show available shared files\n"
                  "  where <id-prefix>    show chunk replicas for a file\n"
                  "  local                show locally held chunks\n"
@@ -66,9 +81,10 @@ void printHelp() {
                  "  quit                 stop the peer\n";
 }
 
-} //namespace
+} // namespace
 
-asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, StorageNode& storage) {
+asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer,
+                                  peyvand::storage::Storage& storage) {
     asio::posix::stream_descriptor input(co_await asio::this_coro::executor, ::dup(STDIN_FILENO));
     asio::streambuf buffer;
     printHelp();
@@ -108,7 +124,7 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                 std::cout << "Usage: publish <path>\n";
                 continue;
             }
-            const auto result = storage.service().publishFile(path);
+            const auto result = storage.publishFile(path);
             if (!result.started) {
                 std::cout << "Publish failed to start: " << result.error << '\n';
             } else {
@@ -116,7 +132,7 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                           << peyvand::storage::toHex(result.fileId) << '\n';
             }
         } else if (command == "files") {
-            const auto files = storage.service().availableFiles();
+            const auto files = storage.availableFiles();
             if (files.empty()) std::cout << "No shared files are available yet.\n";
             for (const auto& file : files) {
                 std::cout << peyvand::storage::toHex(file.fileId) << "  " << file.name << "  "
@@ -135,11 +151,16 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                     std::cout << "File ID must contain 64 hexadecimal characters.\n";
                     continue;
                 }
-                const auto status = storage.service().publishStatus(*hash);
-                if (status == peyvand::storage::PublishStatus::Unknown) {
-                    std::cout << "This peer has no publish job for " << prefix << ".\n";
+                const auto publishStatus = storage.publishStatus(*hash);
+                if (publishStatus != peyvand::storage::PublishStatus::Unknown) {
+                    std::cout << prefix << ": publishing is " << publishStatusName(publishStatus)
+                              << ".\n";
+                } else if (storage.downloadStatus(*hash) !=
+                           peyvand::storage::DownloadStatus::Unknown) {
+                    std::cout << prefix << ": downloading is "
+                              << downloadStatusName(storage.downloadStatus(*hash)) << ".\n";
                 } else {
-                    std::cout << prefix << ": publishing is " << publishStatusName(status) << ".\n";
+                    std::cout << "This peer has no publish job for " << prefix << ".\n";
                 }
                 continue;
             }
@@ -152,16 +173,13 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                 const auto id = peyvand::storage::toHex(file.fileId);
                 if (command == "status") {
                     std::cout << id << ": publish status is "
-                              << publishStatusName(storage.service().publishStatus(file.fileId))
-                              << '\n';
+                              << publishStatusName(storage.publishStatus(file.fileId)) << '\n';
                 } else {
                     std::cout << id << " (" << file.name << ")\n";
                     for (uint32_t index = 0; index < file.chunkCount(); ++index) {
                         std::cout << "  chunk " << index << ":";
-                        for (const auto& holder :
-                             storage.service().locationsOf(file.fileId, index)) {
-                            const auto peerId = StorageNode::toPeerId(holder);
-                            std::cout << ' ' << (peerId ? peerId->short_tag() : "<invalid-id>");
+                        for (const auto& holder : storage.locationsOf(file.fileId, index)) {
+                            std::cout << ' ' << holder.short_tag();
                         }
                         std::cout << '\n';
                     }
@@ -169,9 +187,9 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
             }
         } else if (command == "local") {
             bool any = false;
-            for (const auto& file : storage.service().availableFiles()) {
+            for (const auto& file : storage.availableFiles()) {
                 for (uint32_t index = 0; index < file.chunkCount(); ++index) {
-                    if (storage.service().readLocalChunk(file.fileId, index)) {
+                    if (storage.readLocalChunk(file.fileId, index)) {
                         std::cout << peyvand::storage::toHex(file.fileId) << " chunk " << index
                                   << '\n';
                         any = true;
@@ -179,6 +197,27 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                 }
             }
             if (!any) std::cout << "No local chunks for available files.\n";
+        } else if (command == "download") {
+            std::string prefix;
+            std::string output;
+            commandLine >> prefix >> std::ws;
+            std::getline(commandLine, output);
+            if (prefix.empty() || output.empty()) {
+                std::cout << "Usage: download <file-id-or-prefix> <output-path>\n";
+                continue;
+            }
+            const auto files = matchingFiles(storage, prefix);
+            if (files.size() != 1) {
+                std::cout << (files.empty() ? "No available file matches that ID.\n"
+                                            : "ID prefix matches more than one file.\n");
+                continue;
+            }
+            if (!storage.download(files.front().fileId, output)) {
+                std::cout << "Download could not start. Check the file ID, output path, and "
+                             "whether a download is already active.\n";
+            } else {
+                std::cout << "Downloading " << files.front().name << " to " << output << ".\n";
+            }
         } else if (command == "quit" || command == "exit") {
             peer.GoodbyeAll();
             peer.saveKnownPeers();

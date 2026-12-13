@@ -1,8 +1,11 @@
 #include "Peer.hpp"
-#include "StorageNode.hpp"
+#include "PeerNetwork.hpp"
 #include "commands.hpp"
 #include <CLI/CLI.hpp>
 #include <Migrations.hpp>
+#include <Storage.hpp>
+#include <persistence/ChunkStore.hpp>
+#include <persistence/MetadataDb.hpp>
 #include <peyvand/messages.pb.h>
 #include <sodium/core.h>
 #include <spdlog/spdlog.h>
@@ -16,15 +19,15 @@
 
 int main(int argc, char** argv) {
     GOOGLE_PROTOBUF_VERIFY_VERSION;
-    //spdlog::cfg::load_env_levels(); // then run: SPDLOG_LEVEL=debug ./peyvand_peer ...
-    //spdlog::set_level(spdlog::level::debug);
+    // spdlog::cfg::load_env_levels(); // then run: SPDLOG_LEVEL=debug ./peyvand_peer ...
+    // spdlog::set_level(spdlog::level::debug);
 
     CLI::App app{"peyvand peer"};
     std::string data_dir_arg;
     uint16_t port = 9000;
 
-    //Sodium Init
-    sodium_init();
+    // Sodium Init
+    if (sodium_init() < 0) { return 1; }
 
     std::string bootstrap_file_path;
 
@@ -43,11 +46,23 @@ int main(int argc, char** argv) {
         SQLite::Database db((data_dir / "database.sqlite").string(),
                             SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
 
-        migrate(db); //schema guaranteed up to date
+        migrate(db); // schema guaranteed up to date
 
         asio::io_context ctx;
         Peer peer(ctx, port, db);
-        StorageNode storage(peer, data_dir / "storage");
+        const auto storageRoot = data_dir / "storage";
+        std::filesystem::create_directories(storageRoot);
+        peyvand::storage::ChunkStore chunkStore(storageRoot);
+        peyvand::storage::MetadataDb storageDb(storageRoot / "storage.sqlite");
+        PeerNetwork network(peer);
+        peyvand::storage::Storage storage(peer.peerId(), network, storageDb, chunkStore, [] {
+            return std::chrono::duration_cast<peyvand::storage::Millis>(
+                std::chrono::steady_clock::now().time_since_epoch());
+        });
+        peer.onChannel(ChannelMux::kStorage, [&storage](const PeerID& from, std::string bytes) {
+            const auto* data = reinterpret_cast<const uint8_t*>(bytes.data());
+            storage.onMessage(from, std::span<const uint8_t>(data, bytes.size()));
+        });
         storage.recover();
 
         peer.loadKnownPeers();
@@ -62,7 +77,7 @@ int main(int argc, char** argv) {
         signals.async_wait([&](const asio::error_code& error, int signal_number) {
             if (error) return;
             spdlog::info("signal {} received, stopping", signal_number);
-            peer.GoodbyeAll(); //synchronous sends, before anything is torn down
+            peer.GoodbyeAll(); // synchronous sends, before anything is torn down
             peer.saveKnownPeers();
 
             ctx.stop();
@@ -72,7 +87,7 @@ int main(int argc, char** argv) {
         asio::co_spawn(ctx, peer.probeLoop(), asio::detached);
         asio::co_spawn(ctx, peer.heartBeatsLoop(), asio::detached);
         asio::co_spawn(ctx, peer.pexLoop(), asio::detached);
-        asio::co_spawn(ctx, peer.reliableLoop(), asio::detached); //Stage 2: timeouts/retransmit
+        asio::co_spawn(ctx, peer.reliableLoop(), asio::detached); // Stage 2: timeouts/retransmit
         asio::co_spawn(
             ctx,
             [&storage]() -> asio::awaitable<void> {
