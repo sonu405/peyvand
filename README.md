@@ -23,58 +23,66 @@ Remove with: tc qdisc del dev lo root
 
 ## Distributed Storage
 
-The storage library runs inside each peer process. `StorageNode` adapts the library's `Network`
-interface to live peer membership and reliable messages:
+The storage library runs inside each peer process. `Storage` is its public facade, while `PeerNetwork`
+adapts the peer application's live membership and reliable message transport to the storage `Network`
+interface. The implementation is grouped by responsibility:
 
 ```text
-StorageService
-    | Network::send / Network::alivePeers
-StorageNode
-    | storage channel
-ChannelMux
-    | reliable frames, fragmentation and reassembly
-Peer / ReliableTransport
+libs/storage/
+|-- include/       public storage APIs and compatibility headers
+|-- model/         manifests, bitfields, hashes, and chunk placement
+|-- persistence/   verified chunk files and SQLite metadata
+|-- protocol/      storage message encoding and decoding
+|-- core/          shared context, network interface, inventory, and events
+|-- components/    publish, serve, fetch, download, sync, and rebalance logic
+|-- Storage.hpp    storage facade
+`-- Storage.cpp
+
+apps/peer/
+|-- PeerNetwork   adapts live peers and ChannelMux to storage's Network interface
+`-- main.cpp      creates storage, connects peer events, and runs maintenance
 ```
 
-`StorageNode::alivePeers()` returns the local peer ID together with currently established peer
-IDs. Peer IDs and storage IDs are both 16-byte values; the adapter converts between these types.
-Storage messages are encoded as binary data, sent on `ChannelMux::kStorage`, reassembled by the
-receiving mux, then passed to `StorageService::onMessage()`.
+`PeerNetwork::alivePeers()` includes this peer and established peers. Storage uses the same 16-byte
+`PeerID` values as the peer application. Messages travel on `ChannelMux::kStorage`; the receiving
+peer reassembles them before calling `Storage::onMessage()`.
 
 ### File and chunk layout
 
-The storage root is `<data-dir>/storage/`. It contains `storage.sqlite` for manifests, chunk
-locations, and local chunk records, plus `chunks/` for chunk data. The service uses a 64 KiB chunk
-size and two replicas per chunk by default.
+The storage root is `<data-dir>/storage/`. It contains `storage.sqlite` for manifests and local
+chunk records, plus `chunks/` for chunk data. Remote availability is kept in the in-memory
+`Inventory`, not persisted as location rows. Chunks are 1 MiB by default, with two replicas per
+chunk.
 
 | Value | Meaning |
 | --- | --- |
-| File ID | SHA-256 of the complete file. It is 32 bytes and displayed as 64 hexadecimal characters. |
+| File ID | SHA-256 of the chunk size, file size, and ordered chunk hashes. It is 32 bytes and displayed as 64 hexadecimal characters. |
+| Content hash | SHA-256 of the complete file, checked after a download is assembled. |
 | Chunk index | Zero-based position of the chunk in the file. |
 | Chunk hash | SHA-256 of one chunk, stored in the manifest and checked against chunk bytes. |
-| Holder ID | Peer ID recorded as storing a replica of that chunk. |
+| Inventory | A bitfield of chunks held by each peer, learned through `Inventory` and `Have` messages. |
 
-The manifest records the file name, size, chunk size, file ID, and ordered chunk hashes. Placement
-uses the file ID, chunk index, and peer IDs to choose holders deterministically. Each chunk is
-assigned to two distinct peers, and the placement planner checks that no peer receives every
-chunk. Publishing therefore requires at least three live peers and a file containing at least two
-chunks.
+The manifest records the name, size, chunk size, layout-based file ID, whole-file content hash, and
+ordered chunk hashes. Placement uses the file ID, chunk index, and peer IDs to choose holders
+deterministically. Each chunk is assigned to two distinct peers, and the planner checks that no
+peer receives every chunk. Publishing requires at least three live peers and at least two chunks.
 
 ### Publish and membership flow
 
-1. `publish <path>` builds the manifest and plans chunk holders from the current live-peer list.
-2. The service sends each assigned chunk to its holders. A receiver checks the chunk against the
-   manifest hash and writes it to `ChunkStore` before returning a storage acknowledgement.
-3. The publisher records acknowledged locations and reports `complete` when every chunk has the
-   requested replica count. The file manifest is then announced to peers.
-4. On startup, `StorageNode::recover()` reconciles metadata with verified chunks on disk. A
+1. `publish <path>` builds the manifest and plans chunk holders from the live-peer list. A holder
+   confirms a chunk only after its hash passes validation and the chunk is durably written.
+2. The publisher waits for storage acknowledgements. It reports `complete` when each chunk has the
+   configured replica count, then announces the manifest.
+3. On startup, `Storage::recover()` reconciles metadata with verified chunks on disk. A
    500 ms maintenance tick handles timeouts and rebalancing.
-5. When a peer joins, the storage callback starts manifest synchronization with a live peer. The
-   joining peer records the manifests and takes its assigned chunk share.
-6. When a peer leaves or times out, the storage callback removes its location claims and triggers
-   rebalancing so missing replicas can be copied from another holder.
+4. On peer-up, `Syncer` requests manifests, exchanges inventories, and accepts new manifests. The
+   `Rebalancer` fetches chunks assigned to the joining peer.
+5. On peer-down or timeout, the inventory drops that peer and the rebalancer fetches missing
+   replicas from surviving holders. The current rebalancer is fetch-only and does not delete chunks.
+6. `Downloader` requests rare chunks first, limits each source to three in-flight chunks, retries
+   another holder after a failure, and verifies the whole-file hash.
 
-Peer-up and peer-down callbacks are registered before the peer event loop starts. Storage message
+Peer-up and peer-down signals are connected when storage starts. Storage message
 handling, membership callbacks, and periodic maintenance run on the peer's `io_context` thread.
 
 ### Storage commands
@@ -86,10 +94,22 @@ handling, membership callbacks, and periodic maintenance run on the peer's `io_c
 | `files` | List known available manifests, file sizes, and chunk counts. |
 | `where <file-id-or-prefix>` | Show each chunk index and the short IDs of its recorded holders. |
 | `local` | List chunks this peer can read and verify locally. |
+| `download <file-id-or-prefix> <output-path>` | Download and verify a complete file. |
 
 For example, `chunk 0: 0631 f542` means that peers with short IDs `0631` and `f542` are recorded
-as the two holders of chunk zero. Use `peers` to map short IDs to full peer IDs. The full file ID
-printed by `publish` can be passed to `status`; a prefix can be used with `where` and `files`.
+as the two peers currently reporting chunk zero. Use `peers` to map short IDs to full peer IDs. The
+full file ID printed by `publish` can be passed to `status`; prefixes work with `where`, `files`, and
+`download`.
+
+### Verification
+
+The project builds under WSL Ubuntu. The local storage test suite was updated for the current
+`FileManifest` and `Storage` APIs; all 35 tests passed. The `tests/` directory is intentionally
+ignored by Git, so these test files are local and are not included in commits. A four-peer smoke test
+published a 3 MiB file, synchronized its manifest and inventory, downloaded it on another peer, and
+confirmed byte-for-byte equality. Earlier crash runs were inconsistent, so repeated four-peer crash
+checks, graceful leave and restart recovery checks, and the full multi-source/failover acceptance run
+remain to be verified after the peer ID and PEX fixes are present on this branch.
 
 # For Bootstrapping + PEX 
 We need to store three tiers of peer knowledge
