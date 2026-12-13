@@ -4,12 +4,14 @@
 #include <CLI/CLI.hpp>
 #include <Migrations.hpp>
 #include <peyvand/messages.pb.h>
+#include <sodium/core.h>
 #include <spdlog/spdlog.h>
 #include <sqlite3.h>
 #include <string>
 
 #include <asio.hpp>
 
+#include "sodium.h"
 #include <spdlog/cfg/env.h>
 
 int main(int argc, char** argv) {
@@ -20,6 +22,9 @@ int main(int argc, char** argv) {
     CLI::App app{"peyvand peer"};
     std::string data_dir_arg;
     uint16_t port = 9000;
+
+    //Sodium Init
+    sodium_init();
 
     std::string bootstrap_file_path;
 

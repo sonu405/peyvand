@@ -38,12 +38,12 @@ class MetadataDb {
     void removeFile(const Hash& fileId);
 
     //save confirmed chunk locations
-    void addLocation(const Hash& fileId, uint32_t index, const PeerId& peer);
-    void removeLocation(const Hash& fileId, uint32_t index, const PeerId& peer);
+    void addLocation(const Hash& fileId, uint32_t index, const PeerID& peer);
+    void removeLocation(const Hash& fileId, uint32_t index, const PeerID& peer);
     //remove every location reported for a peer
-    size_t removePeerLocations(const PeerId& peer);
-    std::vector<PeerId> locations(const Hash& fileId, uint32_t index) const;
-    std::map<uint32_t, std::vector<PeerId>> allLocations(const Hash& fileId) const;
+    size_t removePeerLocations(const PeerID& peer);
+    std::vector<PeerID> locations(const Hash& fileId, uint32_t index) const;
+    std::map<uint32_t, std::vector<PeerID>> allLocations(const Hash& fileId) const;
 
     //track chunks stored on this peer
     void markLocal(const Hash& fileId, uint32_t index);

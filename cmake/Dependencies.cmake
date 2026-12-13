@@ -35,3 +35,6 @@ find_package(CLI11 CONFIG REQUIRED)
 
 # --- OpenSSL (SHA-256 for the storage library) ---
 find_package(OpenSSL REQUIRED)
+
+# -- libsodium
+find_package(unofficial-sodium CONFIG REQUIRED)

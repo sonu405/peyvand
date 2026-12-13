@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "Sha256.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -41,7 +42,7 @@ void syncDirectory(const fs::path& dir) {
     if (result != 0) { fail("fsync of folder failed", err); }
 }
 
-} //namespace
+} // namespace
 
 ChunkStore::ChunkStore(fs::path root) : root_(std::move(root)) {
     fs::create_directories(root_ / "chunks");
@@ -50,19 +51,19 @@ ChunkStore::ChunkStore(fs::path root) : root_(std::move(root)) {
 }
 
 fs::path ChunkStore::pathOf(const Hash& fileId, uint32_t index) const {
-    return root_ / "chunks" / toHex(fileId) / (std::to_string(index) + ".chunk");
+    return root_ / "chunks" / Sha256::toHex(fileId) / (std::to_string(index) + ".chunk");
 }
 
 PutResult ChunkStore::put(const Hash& fileId, uint32_t index, const Hash& expectedHash,
                           std::span<const uint8_t> data) {
-    if (sha256(data) != expectedHash) { return PutResult::HashMismatch; }
+    if (Sha256::hash(data) != expectedHash) { return PutResult::HashMismatch; }
 
-    fs::path dir = root_ / "chunks" / toHex(fileId);
+    fs::path dir = root_ / "chunks" / Sha256::toHex(fileId);
     fs::create_directories(dir);
 
-    fs::path tmpPath =
-        root_ / "tmp" /
-        (toHex(fileId) + "_" + std::to_string(index) + "_" + std::to_string(counter_++) + ".part");
+    fs::path tmpPath = root_ / "tmp" /
+                       (Sha256::toHex(fileId) + "_" + std::to_string(index) + "_" +
+                        std::to_string(counter_++) + ".part");
     int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd < 0) { fail("cannot create temporary chunk file", errno); }
     try {
@@ -112,13 +113,13 @@ bool ChunkStore::remove(const Hash& fileId, uint32_t index) {
 
 void ChunkStore::removeFile(const Hash& fileId) {
     std::error_code ec;
-    fs::remove_all(root_ / "chunks" / toHex(fileId), ec);
+    fs::remove_all(root_ / "chunks" / Sha256::toHex(fileId), ec);
 }
 
 std::vector<uint32_t> ChunkStore::list(const Hash& fileId) const {
     std::vector<uint32_t> indexes;
     std::error_code ec;
-    fs::path dir = root_ / "chunks" / toHex(fileId);
+    fs::path dir = root_ / "chunks" / Sha256::toHex(fileId);
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const fs::path& path = it->path();
         if (path.extension() != ".chunk") { continue; }
@@ -138,7 +139,7 @@ std::vector<Hash> ChunkStore::listFiles() const {
     std::error_code ec;
     for (fs::directory_iterator it(root_ / "chunks", ec), end; !ec && it != end; it.increment(ec)) {
         if (!it->is_directory()) { continue; }
-        if (auto id = hashFromHex(it->path().filename().string())) { files.push_back(*id); }
+        if (auto id = Sha256::fromHex(it->path().filename().string())) { files.push_back(*id); }
     }
     std::sort(files.begin(), files.end());
     return files;
@@ -154,4 +155,4 @@ size_t ChunkStore::cleanTmp() {
     return removed;
 }
 
-} //namespace peyvand::storage
+} // namespace peyvand::storage

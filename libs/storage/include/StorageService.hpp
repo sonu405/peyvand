@@ -5,6 +5,7 @@
 #include "MetadataDb.hpp"
 #include "Placement.hpp"
 
+#include "PeerID.hpp"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -41,9 +42,9 @@ class Network {
   public:
     virtual ~Network() = default;
     //return live peers including this peer
-    virtual std::vector<PeerId> alivePeers() const = 0;
+    virtual std::vector<PeerID> alivePeers() const = 0;
     //send one message to a peer
-    virtual void send(const PeerId& to, std::vector<uint8_t> message) = 0;
+    virtual void send(const PeerID& to, std::vector<uint8_t> message) = 0;
 };
 
 struct StorageConfig {
@@ -70,7 +71,7 @@ struct PublishResult {
 //storage state and operations for one peer
 class StorageService {
   public:
-    StorageService(PeerId self, Network& network, MetadataDb& db, ChunkStore& store,
+    StorageService(PeerID self, Network& network, MetadataDb& db, ChunkStore& store,
                    std::function<Millis()> clock, StorageConfig config = {});
 
     //restore consistent metadata and chunk files
@@ -83,15 +84,15 @@ class StorageService {
     void startSync();
 
     //network and membership events
-    void onMessage(const PeerId& from, std::span<const uint8_t> bytes);
-    void onPeerJoined(const PeerId& peer);
-    void onPeerLeft(const PeerId& peer);
+    void onMessage(const PeerID& from, std::span<const uint8_t> bytes);
+    void onPeerJoined(const PeerID& peer);
+    void onPeerLeft(const PeerID& peer);
     void tick();
 
     //read access for downloads and commands
     std::vector<FileManifest> availableFiles() const;
     std::optional<FileManifest> manifestOf(const Hash& fileId) const;
-    std::vector<PeerId> locationsOf(const Hash& fileId, uint32_t index) const;
+    std::vector<PeerID> locationsOf(const Hash& fileId, uint32_t index) const;
     //return a verified local chunk
     std::optional<std::vector<uint8_t>> readLocalChunk(const Hash& fileId, uint32_t index);
 
@@ -105,15 +106,15 @@ class StorageService {
     uint64_t rejectedMessages() const {
         return rejected_;
     }
-    const PeerId& self() const {
+    const PeerID& self() const {
         return self_;
     }
 
   private:
     struct ChunkJob {
-        std::set<PeerId> confirmed;       //peers that confirmed storage
-        std::map<PeerId, Millis> pending; //peers waiting to respond
-        std::set<PeerId> tried;           //peers already asked
+        std::set<PeerID> confirmed;       //peers that confirmed storage
+        std::map<PeerID, Millis> pending; //peers waiting to respond
+        std::set<PeerID> tried;           //peers already asked
     };
     struct PublishJob {
         FileManifest manifest;
@@ -122,38 +123,38 @@ class StorageService {
         std::vector<ChunkJob> chunks;
     };
     struct Fetch {
-        PeerId source{};
+        PeerID source;
         Millis deadline{};
-        std::set<PeerId> tried;
+        std::set<PeerID> tried;
     };
     struct SyncState {
         bool active = false;
-        PeerId source{};
+        PeerID source;
         Millis deadline{};
-        std::set<PeerId> tried;
+        std::set<PeerID> tried;
     };
     using FetchKey = std::pair<Hash, uint32_t>;
 
     //publishing helpers
-    void assignSlot(PublishJob& job, uint32_t index, const PeerId& peer);
-    void slotFailed(PublishJob& job, uint32_t index, const PeerId& peer);
+    void assignSlot(PublishJob& job, uint32_t index, const PeerID& peer);
+    void slotFailed(PublishJob& job, uint32_t index, const PeerID& peer);
     void refill(PublishJob& job, uint32_t index);
-    std::optional<PeerId> pickReplacement(const PublishJob& job, uint32_t index) const;
-    uint32_t chunksAssignedTo(const PublishJob& job, const PeerId& peer) const;
+    std::optional<PeerID> pickReplacement(const PublishJob& job, uint32_t index) const;
+    uint32_t chunksAssignedTo(const PublishJob& job, const PeerID& peer) const;
     std::optional<std::vector<uint8_t>> loadChunkForSend(PublishJob& job, uint32_t index);
     void checkJob(PublishJob& job);
     void expireJobs(Millis now);
 
     //message handlers
-    void onStoreChunk(const PeerId& from, const pb::StoreChunk& message);
-    void onStorageAck(const PeerId& from, const pb::StorageAck& message);
-    void onFileAnnouncement(const PeerId& from, const pb::FileAnnouncement& message);
-    void onManifestRequest(const PeerId& from);
-    void onManifestResponse(const PeerId& from, const pb::ManifestResponse& message);
-    void onChunkRequest(const PeerId& from, const pb::ChunkRequest& message);
-    void onChunkData(const PeerId& from, const pb::ChunkData& message);
-    void onChunkHeld(const PeerId& from, const pb::ChunkHeld& message);
-    void onChunkReleased(const PeerId& from, const pb::ChunkReleased& message);
+    void onStoreChunk(const PeerID& from, const pb::StoreChunk& message);
+    void onStorageAck(const PeerID& from, const pb::StorageAck& message);
+    void onFileAnnouncement(const PeerID& from, const pb::FileAnnouncement& message);
+    void onManifestRequest(const PeerID& from);
+    void onManifestResponse(const PeerID& from, const pb::ManifestResponse& message);
+    void onChunkRequest(const PeerID& from, const pb::ChunkRequest& message);
+    void onChunkData(const PeerID& from, const pb::ChunkData& message);
+    void onChunkHeld(const PeerID& from, const pb::ChunkHeld& message);
+    void onChunkReleased(const PeerID& from, const pb::ChunkReleased& message);
 
     //shared message helpers
     bool ingest(const pb::FileInfo& info);
@@ -161,14 +162,14 @@ class StorageService {
     void adoptLocalChunks(const FileManifest& manifest);
     void noteLocalHold(const Hash& fileId, uint32_t index);
     void dropLocal(const Hash& fileId, uint32_t index);
-    void startFetch(const Hash& fileId, uint32_t index, std::set<PeerId> tried);
+    void startFetch(const Hash& fileId, uint32_t index, std::set<PeerID> tried);
     void trySyncFromNextPeer();
     void rebalance();
     void rebalanceFile(const Hash& fileId, std::optional<uint32_t> onlyIndex);
-    void sendMessage(const PeerId& to, pb::StorageMessage& message);
+    void sendMessage(const PeerID& to, pb::StorageMessage& message);
     void broadcast(pb::StorageMessage& message);
 
-    PeerId self_;
+    PeerID self_;
     Network& net_;
     MetadataDb& db_;
     ChunkStore& store_;

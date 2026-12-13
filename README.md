@@ -216,3 +216,18 @@ project.
 send when the queue is full.
 - Session lifetime. Tie sequence spaces to a session (reset on each handshake),
 so a restarted peer's sequence 1 isn't mistaken for a duplicate.
+
+
+# Uploading Workflow
+1. command: publish A
+2. buildManifest(A)           reads the whole file once, hashes every chunk, produces the manifest + fileId
+3. planFile(manifest, peers)  decides which 2 peers hold each chunk
+4. for each chunk i, for each holder h:
+       data = readChunk(A, manifest, i)      re-reads chunk i from the ORIGINAL file at A
+       if h is me:   ChunkStore.put(...)     save locally
+       else:         send StoreChunk(i, data) to h
+5. holder h receives StoreChunk:
+       ChunkStore.put(fileId, i, expectedHash, data)   verifies the hash, writes to disk
+       db.markLocal + addLocation
+       reply StorageAck(OK)
+6. uploader counts ACKs; when every chunk has 2 confirmed holders → file is Available, announce it

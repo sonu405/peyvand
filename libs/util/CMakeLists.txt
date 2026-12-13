@@ -7,4 +7,7 @@ target_include_directories(peyvand_util
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-target_link_libraries(peyvand_util INTERFACE unofficial::sqlite3::sqlite3)
+target_link_libraries(peyvand_util INTERFACE 
+        unofficial::sqlite3::sqlite3
+        asio::asio
+)

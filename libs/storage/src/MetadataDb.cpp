@@ -14,7 +14,7 @@ void bindHash(SQLite::Statement& q, int pos, const Hash& hash) {
     q.bind(pos, hash.data(), static_cast<int>(hash.size()));
 }
 
-void bindPeer(SQLite::Statement& q, int pos, const PeerId& peer) {
+void bindPeer(SQLite::Statement& q, int pos, const PeerID& peer) {
     q.bind(pos, peer.data(), static_cast<int>(peer.size()));
 }
 
@@ -184,7 +184,7 @@ void MetadataDb::removeFile(const Hash& fileId) {
     transaction.commit();
 }
 
-void MetadataDb::addLocation(const Hash& fileId, uint32_t index, const PeerId& peer) {
+void MetadataDb::addLocation(const Hash& fileId, uint32_t index, const PeerID& peer) {
     SQLite::Statement q(db_, "INSERT OR IGNORE INTO chunk_locations (file_id, idx, peer_id)"
                              " VALUES (?, ?, ?)");
     bindHash(q, 1, fileId);
@@ -193,7 +193,7 @@ void MetadataDb::addLocation(const Hash& fileId, uint32_t index, const PeerId& p
     q.exec();
 }
 
-void MetadataDb::removeLocation(const Hash& fileId, uint32_t index, const PeerId& peer) {
+void MetadataDb::removeLocation(const Hash& fileId, uint32_t index, const PeerID& peer) {
     SQLite::Statement q(db_, "DELETE FROM chunk_locations WHERE file_id = ? AND idx = ?"
                              " AND peer_id = ?");
     bindHash(q, 1, fileId);
@@ -202,14 +202,14 @@ void MetadataDb::removeLocation(const Hash& fileId, uint32_t index, const PeerId
     q.exec();
 }
 
-size_t MetadataDb::removePeerLocations(const PeerId& peer) {
+size_t MetadataDb::removePeerLocations(const PeerID& peer) {
     SQLite::Statement q(db_, "DELETE FROM chunk_locations WHERE peer_id = ?");
     bindPeer(q, 1, peer);
     return static_cast<size_t>(q.exec());
 }
 
-std::vector<PeerId> MetadataDb::locations(const Hash& fileId, uint32_t index) const {
-    std::vector<PeerId> peers;
+std::vector<PeerID> MetadataDb::locations(const Hash& fileId, uint32_t index) const {
+    std::vector<PeerID> peers;
     SQLite::Statement q(db_, "SELECT peer_id FROM chunk_locations WHERE file_id = ? AND idx = ?"
                              " ORDER BY peer_id");
     bindHash(q, 1, fileId);
@@ -220,8 +220,8 @@ std::vector<PeerId> MetadataDb::locations(const Hash& fileId, uint32_t index) co
     return peers;
 }
 
-std::map<uint32_t, std::vector<PeerId>> MetadataDb::allLocations(const Hash& fileId) const {
-    std::map<uint32_t, std::vector<PeerId>> result;
+std::map<uint32_t, std::vector<PeerID>> MetadataDb::allLocations(const Hash& fileId) const {
+    std::map<uint32_t, std::vector<PeerID>> result;
     SQLite::Statement q(db_, "SELECT idx, peer_id FROM chunk_locations WHERE file_id = ?"
                              " ORDER BY idx, peer_id");
     bindHash(q, 1, fileId);

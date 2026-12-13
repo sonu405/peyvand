@@ -15,7 +15,9 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
     db_(db),
     peerId_(load_or_create_identity(db)),
     socket_(ctx, udp::endpoint(udp::v4(), port)),
-    mux_([this](const PeerID& to, const std::string& frame) { reliableSend(to, frame); }) {
+    mux_([this](const PeerID& to, const std::string& frame) { reliableSend(to, frame); }),
+    peerUp_(ctx.get_executor()),
+    peerDown_(ctx.get_executor()) {
 
     spdlog::info("ID: {} Handling requests on {}:{}!!", peerId_.short_tag(),
                  socket_.local_endpoint().address().to_string(), socket_.local_endpoint().port());
@@ -188,42 +190,27 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                        if (!a.ParseFromString(pkt.payload())) return;
                        reliable_->onAck(sender, a);
                    });
+
+    peerUp_.connect([this](const PeerID& id) {
+        sendChannel(id, ChannelMux::kChat, "hello from " + peerId_.short_tag());
+    });
 }
 
-void Peer::addPeerUpListener(PeerListener listener) {
-    if (listener) peerUpListeners_.push_back(std::move(listener));
+void Peer::addPeerUpListener(Signal<PeerID>::Slot s) {
+    peerUp_.connect(std::move(s));
 }
-
-void Peer::addPeerDownListener(PeerListener listener) {
-    if (listener) peerDownListeners_.push_back(std::move(listener));
+void Peer::addPeerDownListener(Signal<PeerID>::Slot s) {
+    peerDown_.connect(std::move(s));
 }
 
 void Peer::notifyPeerUp(const PeerID& id) {
-    for (const PeerListener& listener : peerUpListeners_) {
-        try {
-            listener(id);
-        } catch (const std::exception& error) {
-            spdlog::error("peer-up listener failed for {}: {}", id.short_tag(), error.what());
-        } catch (...) {
-            spdlog::error("peer-up listener failed for {} with an unknown exception",
-                          id.short_tag());
-        }
-    }
-    sendChannel(id, ChannelMux::kChat, "hello from " + peerId_.short_tag());
+    peerUp_.emit(id);
 }
 
 void Peer::notifyPeerDown(const PeerID& id) {
-    mux_.forget(id);
-    for (const PeerListener& listener : peerDownListeners_) {
-        try {
-            listener(id);
-        } catch (const std::exception& error) {
-            spdlog::error("peer-down listener failed for {}: {}", id.short_tag(), error.what());
-        } catch (...) {
-            spdlog::error("peer-down listener failed for {} with an unknown exception",
-                          id.short_tag());
-        }
-    }
+    mux_.forget(id); //Peer's own cleanup: do it now, not later
+    //reliable_->reset(id);  // same: transport state for the dead session
+    peerDown_.emit(id); //everyone else hears about it afterwards
 }
 
 void Peer::removeEstablishedPeer(const PeerID& id) {

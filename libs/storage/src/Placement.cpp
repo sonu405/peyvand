@@ -9,20 +9,20 @@ namespace peyvand::storage {
 namespace {
 
 //sort peers and remove duplicates for a stable input order
-std::vector<PeerId> normalize(const std::vector<PeerId>& peers) {
-    std::vector<PeerId> sorted = peers;
+std::vector<PeerID> normalize(const std::vector<PeerID>& peers) {
+    std::vector<PeerID> sorted = peers;
     std::sort(sorted.begin(), sorted.end());
     sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
     return sorted;
 }
 
-bool contains(const std::vector<PeerId>& list, const PeerId& peer) {
+bool contains(const std::vector<PeerID>& list, const PeerID& peer) {
     return std::find(list.begin(), list.end(), peer) != list.end();
 }
 
 } //namespace
 
-uint64_t placementScore(const Hash& fileId, uint32_t chunkIndex, const PeerId& peer) {
+uint64_t placementScore(const Hash& fileId, uint32_t chunkIndex, const PeerID& peer) {
     std::array<uint8_t, 32 + 4 + 16> input{};
     std::copy(fileId.begin(), fileId.end(), input.begin());
     input[32] = static_cast<uint8_t>(chunkIndex >> 24);
@@ -39,30 +39,30 @@ uint64_t placementScore(const Hash& fileId, uint32_t chunkIndex, const PeerId& p
     return score;
 }
 
-std::vector<PeerId> rankPeers(const Hash& fileId, uint32_t chunkIndex,
-                              const std::vector<PeerId>& peers) {
-    std::vector<PeerId> ranked = normalize(peers);
-    std::map<PeerId, uint64_t> scores;
-    for (const PeerId& peer : ranked) {
+std::vector<PeerID> rankPeers(const Hash& fileId, uint32_t chunkIndex,
+                              const std::vector<PeerID>& peers) {
+    std::vector<PeerID> ranked = normalize(peers);
+    std::map<PeerID, uint64_t> scores;
+    for (const PeerID& peer : ranked) {
         scores[peer] = placementScore(fileId, chunkIndex, peer);
     }
-    std::sort(ranked.begin(), ranked.end(), [&](const PeerId& a, const PeerId& b) {
+    std::sort(ranked.begin(), ranked.end(), [&](const PeerID& a, const PeerID& b) {
         if (scores[a] != scores[b]) { return scores[a] > scores[b]; }
         return a < b;
     });
     return ranked;
 }
 
-std::vector<PeerId> pickHolders(const Hash& fileId, uint32_t chunkIndex,
-                                const std::vector<PeerId>& peers, uint32_t replicas) {
-    std::vector<PeerId> ranked = rankPeers(fileId, chunkIndex, peers);
+std::vector<PeerID> pickHolders(const Hash& fileId, uint32_t chunkIndex,
+                                const std::vector<PeerID>& peers, uint32_t replicas) {
+    std::vector<PeerID> ranked = rankPeers(fileId, chunkIndex, peers);
     if (ranked.size() > replicas) { ranked.resize(replicas); }
     return ranked;
 }
 
-FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& peers,
+FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerID>& peers,
                        uint32_t replicas) {
-    std::vector<PeerId> alive = normalize(peers);
+    std::vector<PeerID> alive = normalize(peers);
     uint32_t chunkCount = manifest.chunkCount();
 
     if (replicas < 2) { throw std::invalid_argument("need at least 2 replicas per chunk"); }
@@ -81,19 +81,19 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
 
     FilePlacement plan;
     plan.holders.reserve(chunkCount);
-    std::map<PeerId, uint32_t> held;
-    for (const PeerId& peer : alive) {
+    std::map<PeerID, uint32_t> held;
+    for (const PeerID& peer : alive) {
         held[peer] = 0;
     }
     for (uint32_t i = 0; i < chunkCount; ++i) {
         plan.holders.push_back(pickHolders(manifest.fileId, i, alive, replicas));
-        for (const PeerId& peer : plan.holders[i]) {
+        for (const PeerID& peer : plan.holders[i]) {
             ++held[peer];
         }
     }
 
     //move one chunk if a peer would hold the whole file
-    for (const PeerId& full : alive) {
+    for (const PeerID& full : alive) {
         if (held[full] != chunkCount) { continue; }
         //try the weakest assigned chunk first
         std::vector<uint32_t> order(chunkCount);
@@ -110,10 +110,10 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
         bool fixed = false;
         for (uint32_t index : order) {
             //choose the best eligible replacement peer
-            for (const PeerId& candidate : rankPeers(manifest.fileId, index, alive)) {
+            for (const PeerID& candidate : rankPeers(manifest.fileId, index, alive)) {
                 if (contains(plan.holders[index], candidate)) { continue; }
                 if (held[candidate] + 1 >= chunkCount) { continue; }
-                std::vector<PeerId>& list = plan.holders[index];
+                std::vector<PeerID>& list = plan.holders[index];
                 std::replace(list.begin(), list.end(), full, candidate);
                 --held[full];
                 ++held[candidate];
@@ -129,15 +129,15 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerId>& 
     return plan;
 }
 
-uint32_t chunksHeldBy(const FilePlacement& plan, const PeerId& peer) {
+uint32_t chunksHeldBy(const FilePlacement& plan, const PeerID& peer) {
     uint32_t count = 0;
-    for (const std::vector<PeerId>& list : plan.holders) {
+    for (const std::vector<PeerID>& list : plan.holders) {
         if (contains(list, peer)) { ++count; }
     }
     return count;
 }
 
-bool holdsWholeFile(const FilePlacement& plan, const PeerId& peer) {
+bool holdsWholeFile(const FilePlacement& plan, const PeerID& peer) {
     return !plan.holders.empty() && chunksHeldBy(plan, peer) == plan.holders.size();
 }
 

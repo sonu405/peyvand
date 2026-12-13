@@ -4,13 +4,13 @@
 #include <Peer.hpp>
 #include <spdlog/spdlog.h>
 
+#include "PeerID.hpp"
 #include <algorithm>
 #include <chrono>
 #include <span>
 #include <string>
 
 using peyvand::storage::Millis;
-using peyvand::storage::PeerId;
 
 StorageNode::StorageNode(Peer& peer, const std::filesystem::path& storageRoot) :
     peer_(peer),
@@ -29,26 +29,16 @@ StorageNode::StorageNode(Peer& peer, const std::filesystem::path& storageRoot) :
     peer_.addPeerDownListener([this](const PeerID& id) { peerLeft(id); });
 }
 
-PeerId StorageNode::toStorageId(const PeerID& id) {
-    PeerId result{};
-    std::copy(id.bytes().begin(), id.bytes().end(), result.begin());
-    return result;
-}
-
-std::optional<PeerID> StorageNode::toPeerId(const PeerId& id) {
-    return PeerID::from_bytes(id);
-}
-
-std::vector<PeerId> StorageNode::alivePeers() const {
-    std::vector<PeerId> alive{self_};
+std::vector<PeerID> StorageNode::alivePeers() const {
+    std::vector<PeerID> alive{self_};
     alive.reserve(peer_.peerBook.established().size() + 1);
     for (const auto& [id, _] : peer_.peerBook.established()) {
-        alive.push_back(toStorageId(id));
+        alive.push_back(id);
     }
     return alive;
 }
 
-void StorageNode::send(const PeerId& to, std::vector<uint8_t> message) {
+void StorageNode::send(const PeerID& to, std::vector<uint8_t> message) {
     const auto peerId = toPeerId(to);
     if (!peerId) {
         spdlog::warn("storage tried to send to an invalid peer ID");
@@ -72,7 +62,7 @@ void StorageNode::tick() {
 }
 
 void StorageNode::peerJoined(const PeerID& id) {
-    const PeerId storageId = toStorageId(id);
+    const PeerID storageId = toStorageId(id);
     service_.onPeerJoined(storageId);
     if (!initialSyncStarted_) {
         initialSyncStarted_ = true;

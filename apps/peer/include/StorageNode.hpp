@@ -18,8 +18,8 @@ class StorageNode final : public peyvand::storage::Network {
   public:
     StorageNode(Peer& peer, const std::filesystem::path& storageRoot);
 
-    std::vector<peyvand::storage::PeerId> alivePeers() const override;
-    void send(const peyvand::storage::PeerId& to, std::vector<uint8_t> message) override;
+    std::vector<PeerID> alivePeers() const override;
+    void send(const PeerID& to, std::vector<uint8_t> message) override;
 
     peyvand::storage::StorageService& service() {
         return service_;
@@ -30,15 +30,15 @@ class StorageNode final : public peyvand::storage::Network {
     void recover();
     void tick();
 
-    static peyvand::storage::PeerId toStorageId(const PeerID& id);
-    static std::optional<PeerID> toPeerId(const peyvand::storage::PeerId& id);
+    static PeerID toStorageId(const PeerID& id);
+    static std::optional<PeerID> toPeerId(const PeerID& id);
 
   private:
     void peerJoined(const PeerID& id);
     void peerLeft(const PeerID& id);
 
     Peer& peer_;
-    peyvand::storage::PeerId self_;
+    PeerID self_;
     peyvand::storage::ChunkStore store_;
     peyvand::storage::MetadataDb db_;
     peyvand::storage::StorageService service_;

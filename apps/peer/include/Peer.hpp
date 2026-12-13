@@ -4,6 +4,7 @@
 #include "Dispatcher.hpp"
 #include "PeerID.hpp"
 #include "ReliableTransport.hpp"
+#include "Signal.hpp"
 #include "peyvand/packet.pb.h"
 #include <PeerBook.hpp>
 #include <asio.hpp>
@@ -22,14 +23,12 @@ using asio::awaitable;
 
 class Peer {
   public:
-    using PeerListener = std::function<void(const PeerID&)>;
-
     static constexpr auto kTick = std::chrono::milliseconds(500);
     static constexpr auto kRetryDelay = std::chrono::seconds(2);
     static constexpr int kMaxAttempts = 5;
     static constexpr auto kHeartbeatInterval = std::chrono::seconds(2);
     static constexpr auto kSessionTimeout = std::chrono::seconds(10);
-    //maximum Peers in each response to Peer Exchange Request (PEX)
+    // maximum Peers in each response to Peer Exchange Request (PEX)
     static constexpr int kPexMax = 20;
     static constexpr auto kPexInterval = std::chrono::seconds(30);
 
@@ -39,13 +38,12 @@ class Peer {
     awaitable<void> heartBeatsLoop();
     awaitable<void> pexLoop();
 
-    //Stage 2 -- reliable transport
-    awaitable<void> reliableLoop(); //periodically tick() -> timeouts/retransmit
+    // Stage 2 -- reliable transport
+    awaitable<void> reliableLoop(); // periodically tick() -> timeouts/retransmit
     void reliableSend(const PeerID& to, const std::string& msg);
 
-    //Listeners observe future established-peer membership transitions.
-    void addPeerUpListener(PeerListener listener);
-    void addPeerDownListener(PeerListener listener);
+    void addPeerUpListener(Signal<PeerID>::Slot s);
+    void addPeerDownListener(Signal<PeerID>::Slot s);
 
     void onChannel(ChannelMux::Channel channel, ChannelMux::MessageHandler handler);
     bool sendChannel(const PeerID& to, ChannelMux::Channel channel, std::string_view message);
@@ -113,13 +111,13 @@ class Peer {
     void loadKnownPeers();
     void saveKnownPeers();
 
-    //Getters
+    // Getters
     SQLite::Database& db();
     const PeerID& peerId() const {
         return peerId_;
     }
 
-    //Attributes
+    // Attributes
     PeerBook::Book peerBook;
 
   private:
@@ -132,12 +130,12 @@ class Peer {
     udp::socket socket_;
     Dispatcher dispatcher_;
     ChannelMux mux_;
-    std::optional<ReliableTransport> reliable_; //Stage 2 (constructor mein emplace hota)
+    std::optional<ReliableTransport> reliable_; // Stage 2 (constructor mein emplace hota)
 
-    std::vector<PeerListener> peerUpListeners_;
-    std::vector<PeerListener> peerDownListeners_;
+    Signal<PeerID> peerUp_;
+    Signal<PeerID> peerDown_;
 
-    //Packet id's
+    // Packet id's
     uint64_t nextId_ = 1;
 
     PeerID load_or_create_identity(SQLite::Database& db);

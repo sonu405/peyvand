@@ -1,4 +1,5 @@
 #include "Chunker.hpp"
+#include "Sha256.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -9,11 +10,11 @@ namespace peyvand::storage {
 namespace {
 
 uint64_t expectedChunkCount(uint64_t fileSize, uint32_t chunkSize) {
-    //this avoids overflow for large files
+    // this avoids overflow for large files
     return fileSize / chunkSize + (fileSize % chunkSize != 0 ? 1 : 0);
 }
 
-} //namespace
+} // namespace
 
 bool FileManifest::isConsistent() const {
     return chunkSize > 0 && chunkHashes.size() == expectedChunkCount(fileSize, chunkSize);
@@ -44,7 +45,7 @@ FileManifest buildManifest(const std::filesystem::path& path, uint32_t chunkSize
         if (got <= 0) { break; }
         std::span<const uint8_t> piece(buffer.data(), static_cast<size_t>(got));
         wholeFile.update(piece);
-        manifest.chunkHashes.push_back(sha256(piece));
+        manifest.chunkHashes.push_back(Sha256::hash(piece));
     }
     if (in.bad()) { throw std::runtime_error("read error: " + path.string()); }
     manifest.fileId = wholeFile.finish();
@@ -76,14 +77,14 @@ std::vector<uint8_t> readChunk(const std::filesystem::path& path, const FileMani
 bool verifyChunk(const FileManifest& manifest, uint32_t index, std::span<const uint8_t> data) {
     if (index >= manifest.chunkCount()) { return false; }
     if (data.size() != manifest.chunkLength(index)) { return false; }
-    return sha256(data) == manifest.chunkHashes[index];
+    return Sha256::hash(data) == manifest.chunkHashes[index];
 }
 
 void assembleFile(const FileManifest& manifest, const ChunkSource& getChunk,
                   const std::filesystem::path& outPath) {
     if (!manifest.isConsistent()) { throw std::invalid_argument("manifest is not consistent"); }
 
-    //write to a temporary file until every chunk passes verification
+    // write to a temporary file until every chunk passes verification
     std::filesystem::path partPath = outPath;
     partPath += ".part";
 
@@ -114,4 +115,4 @@ void assembleFile(const FileManifest& manifest, const ChunkSource& getChunk,
     }
 }
 
-} //namespace peyvand::storage
+} // namespace peyvand::storage

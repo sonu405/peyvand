@@ -17,12 +17,14 @@ target_link_libraries(peyvand_peer
         peyvand::proto
         peyvand::core
         peyvand::storage
+        peyvand::util
         fmt::fmt
         unofficial::sqlite3::sqlite3
         asio::asio
         SQLiteCpp
         spdlog::spdlog
         CLI11::CLI11
+        unofficial-sodium::sodium
 )
 
 peyvand_set_warnings(peyvand_peer)
