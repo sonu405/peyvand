@@ -33,8 +33,5 @@ find_package(spdlog CONFIG REQUIRED)      # gives spdlog::spdlog
 # -- cli11 ---
 find_package(CLI11 CONFIG REQUIRED)
 
-# --- OpenSSL (SHA-256 for the storage library) ---
-find_package(OpenSSL REQUIRED)
-
 # -- libsodium
 find_package(unofficial-sodium CONFIG REQUIRED)

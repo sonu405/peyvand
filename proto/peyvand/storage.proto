@@ -5,21 +5,12 @@ package peyvand.storage.pb;
 // ---- shared pieces -------------------------------------------------------------------------
 
 message Manifest {
-    bytes file_id = 1;            // 32 bytes, SHA-256 of the whole file
+    bytes file_id = 1;            // 32 bytes, digest of chunk layout
     string name = 2;              // display name only, never used as a path
     uint64 file_size = 3;         // bytes
     uint32 chunk_size = 4;        // bytes per chunk, the last chunk may be shorter
     repeated bytes chunk_hashes = 5; // one 32-byte SHA-256 per chunk, in order
-}
-
-message ChunkLocations {
-    uint32 chunk_index = 1;
-    repeated bytes peers = 2;     // 16-byte peer ids that confirmed holding this chunk
-}
-
-message FileInfo {
-    Manifest manifest = 1;
-    repeated ChunkLocations locations = 2;
+    bytes content_hash = 6;       // 32 bytes, SHA-256 of complete file content
 }
 
 enum Status {
@@ -38,6 +29,7 @@ message StoreChunk {
     uint32 chunk_index = 2;
     bytes chunk_hash = 3;         // 32 bytes, SHA-256 of data
     bytes data = 4;
+    Manifest manifest = 5;
 }
 
 // Storage peer -> publisher: sent only after the chunk is verified and durably on disk.
@@ -49,14 +41,14 @@ message StorageAck {
 
 // Publisher -> everyone: the file is available (every chunk has enough confirmed copies).
 message FileAnnouncement {
-    FileInfo info = 1;
+    Manifest manifest = 1;
 }
 
 // New peer -> any peer: "tell me about all the files you know".
 message ManifestRequest {}
 
 message ManifestResponse {
-    repeated FileInfo files = 1;
+    repeated Manifest manifests = 1;
 }
 
 // Any peer -> a holder: "send me this chunk".
@@ -73,15 +65,16 @@ message ChunkData {
 }
 
 // Broadcast: "I now hold this chunk" (sent only after it is verified and saved).
-message ChunkHeld {
+message Have {
     bytes file_id = 1;
     uint32 chunk_index = 2;
+    uint32 chunk_count = 3;
 }
 
-// Broadcast: "I deleted my copy of this chunk".
-message ChunkReleased {
+message Inventory {
     bytes file_id = 1;
-    uint32 chunk_index = 2;
+    uint32 chunk_count = 2;
+    bytes bits = 3;
 }
 
 // Every storage message travels inside this envelope.
@@ -95,7 +88,7 @@ message StorageMessage {
         ManifestResponse manifest_response = 6;
         ChunkRequest chunk_request = 7;
         ChunkData chunk_data = 8;
-        ChunkHeld chunk_held = 9;
-        ChunkReleased chunk_released = 10;
+        Inventory inventory = 9;
+        Have have = 10;
     }
 }

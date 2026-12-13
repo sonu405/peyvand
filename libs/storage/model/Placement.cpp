@@ -8,7 +8,7 @@ namespace peyvand::storage {
 
 namespace {
 
-//sort peers and remove duplicates for a stable input order
+// sort peers and remove duplicates for a stable input order
 std::vector<PeerID> normalize(const std::vector<PeerID>& peers) {
     std::vector<PeerID> sorted = peers;
     std::sort(sorted.begin(), sorted.end());
@@ -20,7 +20,7 @@ bool contains(const std::vector<PeerID>& list, const PeerID& peer) {
     return std::find(list.begin(), list.end(), peer) != list.end();
 }
 
-} //namespace
+} // namespace
 
 uint64_t placementScore(const Hash& fileId, uint32_t chunkIndex, const PeerID& peer) {
     std::array<uint8_t, 32 + 4 + 16> input{};
@@ -29,7 +29,7 @@ uint64_t placementScore(const Hash& fileId, uint32_t chunkIndex, const PeerID& p
     input[33] = static_cast<uint8_t>(chunkIndex >> 16);
     input[34] = static_cast<uint8_t>(chunkIndex >> 8);
     input[35] = static_cast<uint8_t>(chunkIndex);
-    std::copy(peer.begin(), peer.end(), input.begin() + 36);
+    std::copy(peer.bytes().begin(), peer.bytes().end(), input.begin() + 36);
 
     Hash digest = sha256(input);
     uint64_t score = 0;
@@ -56,7 +56,7 @@ std::vector<PeerID> rankPeers(const Hash& fileId, uint32_t chunkIndex,
 std::vector<PeerID> pickHolders(const Hash& fileId, uint32_t chunkIndex,
                                 const std::vector<PeerID>& peers, uint32_t replicas) {
     std::vector<PeerID> ranked = rankPeers(fileId, chunkIndex, peers);
-    if (ranked.size() > replicas) { ranked.resize(replicas); }
+    if (ranked.size() > replicas) { ranked.erase(ranked.begin() + replicas, ranked.end()); }
     return ranked;
 }
 
@@ -73,7 +73,7 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerID>& 
         throw std::invalid_argument(
             "a file needs at least 2 chunks to avoid one peer holding it all");
     }
-    //leave at least one chunk off each peer
+    // leave at least one chunk off each peer
     if (static_cast<uint64_t>(replicas) * chunkCount >
         static_cast<uint64_t>(alive.size()) * (chunkCount - 1)) {
         throw std::invalid_argument("too few chunks for this many replicas and peers");
@@ -92,10 +92,10 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerID>& 
         }
     }
 
-    //move one chunk if a peer would hold the whole file
+    // move one chunk if a peer would hold the whole file
     for (const PeerID& full : alive) {
         if (held[full] != chunkCount) { continue; }
-        //try the weakest assigned chunk first
+        // try the weakest assigned chunk first
         std::vector<uint32_t> order(chunkCount);
         for (uint32_t i = 0; i < chunkCount; ++i) {
             order[i] = i;
@@ -109,7 +109,7 @@ FilePlacement planFile(const FileManifest& manifest, const std::vector<PeerID>& 
 
         bool fixed = false;
         for (uint32_t index : order) {
-            //choose the best eligible replacement peer
+            // choose the best eligible replacement peer
             for (const PeerID& candidate : rankPeers(manifest.fileId, index, alive)) {
                 if (contains(plan.holders[index], candidate)) { continue; }
                 if (held[candidate] + 1 >= chunkCount) { continue; }
@@ -141,4 +141,4 @@ bool holdsWholeFile(const FilePlacement& plan, const PeerID& peer) {
     return !plan.holders.empty() && chunksHeldBy(plan, peer) == plan.holders.size();
 }
 
-} //namespace peyvand::storage
+} // namespace peyvand::storage

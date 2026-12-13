@@ -62,4 +62,16 @@ class Sha256 {
     crypto_hash_sha256_state state_;
 };
 
+inline Hash sha256(std::span<const uint8_t> data) {
+    return Sha256::hash(data);
+}
+
+inline std::string toHex(const Hash& hash) {
+    return Sha256::toHex(hash);
+}
+
+inline std::optional<Hash> hashFromHex(std::string_view hex) {
+    return Sha256::fromHex(hex);
+}
+
 } // namespace peyvand::storage

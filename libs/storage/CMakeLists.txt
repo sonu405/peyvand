@@ -1,23 +1,37 @@
 add_library(peyvand_storage STATIC
-    src/Chunker.cpp
-    src/Placement.cpp
-    src/ChunkStore.cpp
-    src/MetadataDb.cpp
-    src/StorageService.cpp
+    model/Manifest.cpp
+    model/Placement.cpp
+    model/Bitfield.cpp
+    persistence/ChunkStore.cpp
+    persistence/MetadataDb.cpp
+    core/Context.cpp
+    core/Inventory.cpp
+    protocol/WireCodec.cpp
+    components/ChunkServer.cpp
+    components/Publisher.cpp
+    components/Fetcher.cpp
+    components/Downloader.cpp
+    components/Syncer.cpp
+    components/Rebalancer.cpp
+    Storage.cpp
 )
 add_library(peyvand::storage ALIAS peyvand_storage)
 
-target_include_directories(peyvand_storage PUBLIC include)
+target_include_directories(peyvand_storage PUBLIC
+    .
+    model
+    persistence
+    protocol
+    core
+    components
+)
 
 target_link_libraries(peyvand_storage
     PUBLIC 
         SQLiteCpp
         peyvand::util
-    PRIVATE 
         peyvand::core
-        OpenSSL::Crypto 
-        peyvand::proto 
-        unofficial-sodium::sodium
+        peyvand::proto
 )
 
 peyvand_set_warnings(peyvand_storage)

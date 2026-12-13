@@ -1,4 +1,4 @@
-#include "Chunker.hpp"
+#include "Manifest.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     try {
-        FileManifest manifest = buildManifest(argv[1]);
+        FileManifest manifest = FileManifest::build(argv[1]);
         std::cout << "name        : " << manifest.name << "\n";
         std::cout << "file size   : " << manifest.fileSize << " bytes\n";
         std::cout << "chunk size  : " << manifest.chunkSize << " bytes\n";

@@ -10,4 +10,6 @@ target_include_directories(peyvand_util
 target_link_libraries(peyvand_util INTERFACE 
         unofficial::sqlite3::sqlite3
         asio::asio
+        unofficial-sodium::sodium
+        spdlog::spdlog
 )
