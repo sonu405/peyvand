@@ -17,7 +17,7 @@ enum MessageType {
 }
 
 message Packet {
-  uint64 id = 1;
+  reserved 1;
   bytes sender_id = 2;
   uint32 session_id = 3;   // sender's session id, changes on every handshake
   MessageType type = 4;
