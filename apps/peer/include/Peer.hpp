@@ -119,6 +119,9 @@ class Peer {
     const PeerID& peerId() const {
         return peerId_;
     }
+    uint16_t port() const {
+        return socket_.local_endpoint().port();
+    }
 
     //Attributes
     PeerBook::Book peerBook;

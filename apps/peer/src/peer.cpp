@@ -91,23 +91,6 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
         sendPacket(from, peyvand::MESSAGE_TYPE_PEX_REQUEST, pexReq, pkt.session_id());
         spdlog::info("sending PEX request to: {}", sender.short_tag());
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-        const auto now = std::chrono::steady_clock::now();
-        peerBook.updateToKnown(sender, from, now);
-        peerBook.updateToEstablished(sender, from, now, pkt.session_id());
-        spdlog::info("established with {}", sender.short_tag());
-    });
-=======
-                       const auto now = std::chrono::steady_clock::now();
-                       const bool wasEstablished = peerBook.isEstablished(sender);
-                       peerBook.updateToKnown(sender, from, now);
-                       peerBook.updateToEstablished(sender, from, now);
-                       if (!wasEstablished) notifyPeerUp(sender);
-                       spdlog::info("established with {}", sender.short_tag());
-                   });
->>>>>>> bf33f68 (Add channel mux and peer event hooks)
-=======
         const auto now = std::chrono::steady_clock::now();
         const bool wasEstablished = peerBook.isEstablished(sender);
         peerBook.updateToKnown(sender, from, now);
@@ -115,7 +98,6 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
         if (!wasEstablished) notifyPeerUp(sender);
         spdlog::info("established with {}", sender.short_tag());
     });
->>>>>>> eab3fca (Integrated storage with peer discovery)
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_LEAVE, [this](const auto& /*from*/, const PeerID& sender,
                                                        const peyvand::Packet& /*pkt*/) {
@@ -131,7 +113,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_PEX_REQUEST, [this](const auto& from, const PeerID& sender,
-                                                         const peyvand::Packet& pkt) {
+                                                             const peyvand::Packet& pkt) {
         peyvand::PexResponse resp;
         for (const auto& [id, s] : peerBook.established()) {
             if (id == sender) continue;
@@ -142,9 +124,8 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                 std::string(reinterpret_cast<const char*>(id.bytes().data()), id.bytes().size()));
             r->set_ipv4(s.endpoint.address().to_v4().to_uint());
             r->set_port(s.endpoint.port());
-
         }
-        sendPacket(from, peyvand::MESSAGE_TYPE_PEX_RESPONSE, resp, pkt.session_id());  
+        sendPacket(from, peyvand::MESSAGE_TYPE_PEX_RESPONSE, resp, pkt.session_id());
     });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_PEX_RESPONSE, [this](const auto& /*from*/,
@@ -434,7 +415,7 @@ void Peer::GoodbyeAll() {
     peyvand::Leave leave;
 
     for (const auto& [id, session] : peerBook.established())
-        sendPacketSync(session.endpoint, peyvand::MESSAGE_TYPE_LEAVE, leave, session.session_id); 
+        sendPacketSync(session.endpoint, peyvand::MESSAGE_TYPE_LEAVE, leave, session.session_id);
 }
 
 SQLite::Database& Peer::db() {

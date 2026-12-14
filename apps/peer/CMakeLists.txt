@@ -4,7 +4,9 @@ add_executable(peyvand_peer
     src/main.cpp
     src/peer.cpp
     src/StorageNode.cpp
+    src/PeerApp.cpp
     src/commands.cpp
+    src/tui.cpp
 )
 
 target_include_directories(peyvand_peer
@@ -23,6 +25,9 @@ target_link_libraries(peyvand_peer
         SQLiteCpp
         spdlog::spdlog
         CLI11::CLI11
+        ftxui::dom
+        ftxui::screen
+        ftxui::component
 )
 
 peyvand_set_warnings(peyvand_peer)
