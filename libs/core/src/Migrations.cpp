@@ -17,9 +17,9 @@ constexpr std::array kMigrations = {
         ) STRICT;
     )sql"},
 
-    // last_success and fail_count are for bootstrap. On startup,
-    // we sort by recent success and few failures, and evict entries that
-    // keep failing.
+    //last_success and fail_count are for bootstrap. On startup,
+    //we sort by recent success and few failures, and evict entries that
+    //keep failing.
     std::string_view{R"sql(
         CREATE TABLE known_peers (
             peer_id      BLOB PRIMARY KEY CHECK (length(peer_id) = 16),
@@ -33,7 +33,7 @@ constexpr std::array kMigrations = {
         )sql"},
 };
 
-} // namespace
+} //namespace
 
 void migrate(SQLite::Database& db) {
     SQLite::Transaction tx(db, SQLite::TransactionBehavior::IMMEDIATE);
@@ -49,8 +49,7 @@ void migrate(SQLite::Database& db) {
     for (int v = current; v < target; ++v)
         db.exec(std::string(kMigrations[static_cast<std::size_t>(v)]));
 
-    if (current != target)
-        db.exec("PRAGMA user_version = " + std::to_string(target));
+    if (current != target) db.exec("PRAGMA user_version = " + std::to_string(target));
 
     tx.commit();
 }

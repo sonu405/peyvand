@@ -1,49 +1,154 @@
-name: CI
+# ──────────────────────────────────────────────────────────────────────────────
+# CI workflow for peyvand.
+#
+# A WORKFLOW describes automation
+#   - WHEN to start (on:)
+#   - WHERE to run (runs-on:)
+#   - WHAT to do (steps:)
+#
+#   Goal: on every change, build the project on a clean machine and check formatting.
+# ──────────────────────────────────────────────────────────────────────────────
 
-on:  # TRIGGER: run on pushes to main and on every pull request
+name: CI                        # label shown in the Actions tab and PR checks
+
+# WHEN to run. A run starts automatically on either of these events.
+on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [main]            # every commit that lands on main
+  pull_request:                 # every PR: when opened, and on each new push to it
 
+# If a new run starts for the same branch/PR, cancel the older one that is still
+# going. Saves minutes: we only care about the result for the latest commit.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}   # "same group" = same branch or PR
   cancel-in-progress: true
 
+# Least privilege: the automatic token this workflow gets may only READ the repo.
+# (If a step is ever compromised, it can't push code or edit releases.)
 permissions:
   contents: read
 
 jobs:
-  build: # one JOB, named "build"
-    runs-on: ubuntu-24.04  # RUNNER: a fresh Ubuntu VM
-    timeout-minutes: 60
+  # ════════════════════════════════════════════════════════════════════════════
+  # JOB 1: build. Jobs run in parallel on separate machines unless one says
+  # "needs: other-job". Each job starts from a blank VM.
+  # ════════════════════════════════════════════════════════════════════════════
+  build:
+    runs-on: ubuntu-24.04       # RUNNER: a fresh virtual machine provided by GitHub
+    timeout-minutes: 60         # kill a hung job instead of burning hours
+
+    # Environment variables visible to every step of this job.
     env:
+      # Where we put vcpkg. Your CMake preset reads this variable to find the
+      # vcpkg toolchain file (the "CMAKE_TOOLCHAIN_FILE" line in your error log).
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      # Folder where vcpkg stores/reads PRE-COMPILED packages. vcpkg checks here
+      # before compiling a dependency from source. The cache steps below save and
+      # restore this folder between runs, which is the whole speedup.
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
 
-    steps: # STEPS run in order; if one fails, the rest stop and the run is red
-      - uses: actions/checkout@v4 # an ACTION: get the code
+    # STEPS run top to bottom. The first one that fails stops the job (red run).
+    steps:
+      # Download your repository onto the runner. Without this the VM is empty.
+      - uses: actions/checkout@v4
 
+      # The runner ships CMake 3.31, but CMakeLists.txt demands 4.0+. This action
+      # installs the version we ask for. "~4.0" = newest 4.0.x, which keeps the
+      # build repeatable (a bare "latest" could change under us unexpectedly).
       - name: Install CMake
         uses: lukka/get-cmake@latest
         with:
           cmakeVersion: "~4.0"
 
-      - run: cmake --version && g++-14 --version
-
+      # Packages from Ubuntu's repositories:
+      #   ninja-build   the build tool your presets use ("-G Ninja")
+      #   pkg-config    lets build scripts find installed libraries
+      #   autoconf, automake, libtool   libsodium builds with these
+      #   g++-14        a C++20-capable compiler (the default g++-13 is older)
       - name: System packages
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build pkg-config autoconf automake libtool g++-14
 
-      - name: Get vcpkg
+      # Print tool versions at the top of the log. When a build fails weeks from
+      # now, this tells you which compiler and CMake it was using.
+      - name: Show tool versions
+        run: cmake --version && g++-14 --version
+
+      # Get vcpkg (the C++ dependency manager) at the EXACT commit pinned by
+      # "builtin-baseline" in vcpkg.json.
+      #   Why not just clone the latest? vcpkg's own scripts feed into the hash that
+      #   identifies each compiled package. A new vcpkg commit would change every
+      #   hash and make the binary cache miss. Pinning keeps cache hits stable and
+      #   matches what your manifest already says.
+      #   "jq" reads the JSON file (preinstalled on the runner).
+      - name: Get vcpkg at the manifest baseline
         run: |
+          BASELINE=$(jq -r '."builtin-baseline"' vcpkg.json)
           git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout "$BASELINE"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
+      # Restore previously compiled dependencies, if any exist.
+      #   key           exact name to look for. It includes the OS, the compiler, and
+      #                 a hash of vcpkg.json, so adding a dependency gives a new key.
+      #   restore-keys  fallback: if the exact key is missing, take the newest cache
+      #                 whose name STARTS with this prefix. vcpkg then only builds
+      #                 what is new instead of everything.
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-gcc14-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-gcc14-
+
+      # vcpkg expects the cache folder to exist (it's absent on a cache miss).
+      - name: Create cache folder
+        run: mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+
+      # "Configure" is where your dependencies get built. CMake loads the vcpkg
+      # toolchain file, which installs everything in vcpkg.json (asio, protobuf,
+      # sqlite, ...). Packages found in the binary cache are unpacked instead of
+      # compiled. The -D flags point CMake at GCC 14 instead of the default compiler.
       - name: Configure
         run: cmake --preset debug -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
 
+      # Save the cache right after configure, since that's when dependencies were built.
+      #   if: always()  save even if a LATER step (the build) fails, so we don't recompile
+      #                 all dependencies while we're fixing a compile error in our own code.
+      #   If this exact key already exists, the action logs a notice and skips. That's normal.
+      - name: Save vcpkg binary cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-gcc14-${{ hashFiles('vcpkg.json') }}
+
+      # Compile your own code, using the "debug" build preset.
       - name: Build
         run: cmake --build --preset debug
 
-      - name: Test
-        run: ctest --test-dir build/debug --output-on-failure
+      # (Test step removed on purpose, to be added when real tests exist:
+      #    ctest --test-dir build/debug --output-on-failure --no-tests=error )
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # JOB 2: format check. Runs IN PARALLEL with "build" on its own machine. It needs
+  # no compiler or dependencies, so it finishes in seconds and fails fast.
+  # ════════════════════════════════════════════════════════════════════════════
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # pipx installs a Python tool in isolation. Pinning an exact version matters:
+      # different clang-format versions format differently, so an unpinned install
+      # could fail CI on code that is fine locally.
+      - name: Install clang-format
+        run: pipx install clang-format==23.1.3    
+
+      # "--dry-run" changes nothing; "--Werror" makes any formatting difference an
+      # error. "git ls-files" lists only files tracked by git, so build/ and vcpkg/
+      # are never checked.
+      - name: Check formatting
+        run: git ls-files '*.cpp' '*.hpp' '*.h' | xargs clang-format --dry-run --Werror

@@ -16,12 +16,12 @@ class PeerID {
     using Bytes = std::array<uint8_t, size>;
 
     static PeerID generate();
-    static std::optional<PeerID> from_bytes(std::span<const uint8_t> b); // length-checked
+    static std::optional<PeerID> from_bytes(std::span<const uint8_t> b); //length-checked
 
     std::span<const uint8_t, size> bytes() const {
         return bytes_;
     }
-    std::string to_string() const; // dashed UUID
+    std::string to_string() const; //dashed UUID
     std::string short_tag() const;
 
     friend bool operator==(const PeerID&, const PeerID&) = default;
@@ -32,7 +32,7 @@ class PeerID {
     Bytes bytes_{};
 };
 
-// This is needed if we want to created std::unordered_map<PeerID, Peers>
+//This is needed if we want to created std::unordered_map<PeerID, Peers>
 template <> struct std::hash<PeerID> {
     std::size_t operator()(const PeerID& id) const noexcept {
         std::size_t h;

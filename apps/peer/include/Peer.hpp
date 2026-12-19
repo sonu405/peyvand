@@ -78,7 +78,7 @@ class Peer {
 
     template <std::derived_from<google::protobuf::Message> Msg>
     bool sendPacketSync(const asio::ip::udp::endpoint& to, peyvand::MessageType type,
-                        const Msg& body, uint32_t session_id)  { //added session id
+                        const Msg& body, uint32_t session_id) { //added session id
         peyvand::Packet pkt;
         pkt.set_sender_id(std::string(reinterpret_cast<const char*>(peerId_.bytes().data()),
                                       peerId_.bytes().size()));
