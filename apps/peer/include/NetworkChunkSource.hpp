@@ -4,8 +4,8 @@
 #include "StorageNode.hpp"
 #include "peyvand/storage.pb.h"
 
-#include <asio/post.hpp>
 #include <algorithm>
+#include <asio/post.hpp>
 #include <future>
 #include <map>
 #include <memory>
@@ -13,26 +13,33 @@
 #include <string>
 #include <vector>
 
-// Adapts the UDP peer to IChunkSource. fetch() is called from Downloader worker threads and
-// blocks on a future; the io thread fulfils it when the ChunkData reply arrives.
+//Adapts the UDP peer to IChunkSource. fetch() is called from Downloader worker threads and
+//blocks on a future; the io thread fulfils it when the ChunkData reply arrives.
 class NetworkChunkSource : public IChunkSource {
   public:
     using Promise = std::promise<FetchResult>;
 
-    // Construct and detach() on the io thread only.
+    //Construct and detach() on the io thread only.
     NetworkChunkSource(asio::io_context& ctx, Peer& peer, StorageNode& node,
                        peyvand::storage::Hash fileId, std::vector<PeerID> peers, int selfIdx,
                        std::map<uint32_t, std::vector<uint8_t>> local) :
-        ctx_(ctx), peer_(peer), node_(node), fileId_(fileId), peers_(std::move(peers)),
-        selfIdx_(selfIdx), local_(std::move(local)) {
+        ctx_(ctx),
+        peer_(peer),
+        node_(node),
+        fileId_(fileId),
+        peers_(std::move(peers)),
+        selfIdx_(selfIdx),
+        local_(std::move(local)) {
         node_.chunkInterceptor = [this](const PeerID& from, const std::string& bytes) {
             return deliver(from, bytes);
         };
     }
-    void detach() { node_.chunkInterceptor = nullptr; }
+    void detach() {
+        node_.chunkInterceptor = nullptr;
+    }
 
     FetchResult fetch(int peer, uint32_t chunk, std::chrono::milliseconds timeout) override {
-        if (peer == selfIdx_) { // chunks this peer holds were preloaded on the io thread
+        if (peer == selfIdx_) { //chunks this peer holds were preloaded on the io thread
             auto it = local_.find(chunk);
             if (it == local_.end()) return {FetchStatus::NotFound, {}};
             return {FetchStatus::Ok, it->second};
@@ -48,12 +55,12 @@ class NetworkChunkSource : public IChunkSource {
         if (fut.wait_for(timeout) == std::future_status::ready) return fut.get();
         {
             std::lock_guard<std::mutex> l(m_);
-            if (pending_.erase({peer, chunk}) == 0) return fut.get(); // delivered just now
+            if (pending_.erase({peer, chunk}) == 0) return fut.get(); //delivered just now
         }
         return {FetchStatus::Timeout, {}};
     }
 
-    // io thread: a peer left, so end its waits now instead of paying the full timeout
+    //io thread: a peer left, so end its waits now instead of paying the full timeout
     void peerLeft(const PeerID& id) {
         int peer = indexOf(id);
         std::vector<std::shared_ptr<Promise>> ps;
@@ -68,7 +75,8 @@ class NetworkChunkSource : public IChunkSource {
                 }
             }
         }
-        for (auto& p : ps) p->set_value({FetchStatus::Timeout, {}});
+        for (auto& p : ps)
+            p->set_value({FetchStatus::Timeout, {}});
     }
 
     int indexOf(const PeerID& id) const {
@@ -77,7 +85,7 @@ class NetworkChunkSource : public IChunkSource {
     }
 
   private:
-    void sendRequest(int peer, uint32_t chunk) { // io thread
+    void sendRequest(int peer, uint32_t chunk) { //io thread
         peyvand::storage::pb::StorageMessage m;
         m.set_version(peyvand::storage::kProtocolVersion);
         auto* r = m.mutable_chunk_request();
@@ -86,7 +94,7 @@ class NetworkChunkSource : public IChunkSource {
         peer_.sendChannel(peers_[peer], ChannelMux::kStorage, m.SerializeAsString());
     }
 
-    // io thread: true = this reply was ours and has been consumed
+    //io thread: true = this reply was ours and has been consumed
     bool deliver(const PeerID& from, const std::string& bytes) {
         peyvand::storage::pb::StorageMessage m;
         if (!m.ParseFromString(bytes) || !m.has_chunk_data()) return false;
@@ -100,7 +108,7 @@ class NetworkChunkSource : public IChunkSource {
         {
             std::lock_guard<std::mutex> l(m_);
             auto it = pending_.find({peer, c.chunk_index()});
-            if (peer < 0 || it == pending_.end()) return false; // unsolicited
+            if (peer < 0 || it == pending_.end()) return false; //unsolicited
             p = it->second;
             pending_.erase(it);
         }

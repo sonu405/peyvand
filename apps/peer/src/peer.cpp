@@ -63,8 +63,8 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                                                      const peyvand::Packet& pkt) {
         if (sender == peerId_) return; //peer finding itself in bootstrap file
 
-        // Deterministic simultaneous-open tie-breaker: if both peers already sent SYN,
-        // the smaller PeerID keeps its outbound SYN so both converge on one session_id.
+        //Deterministic simultaneous-open tie-breaker: if both peers already sent SYN,
+        //the smaller PeerID keeps its outbound SYN so both converge on one session_id.
         if (peerBook.hasSynSentCandidate(from) && peerId_ < sender) {
             spdlog::debug("simultaneous SYN from {}, keeping our session", sender.short_tag());
             return;
@@ -83,8 +83,8 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
 
         spdlog::info("established with {}", sender.short_tag());
 
-        // Send SYN_ACK before notifyPeerUp() so the initiator receives SYN_ACK before any
-        // DATA frames (chat hello, storage ManifestRequest) and does not answer with RESET.
+        //Send SYN_ACK before notifyPeerUp() so the initiator receives SYN_ACK before any
+        //DATA frames (chat hello, storage ManifestRequest) and does not answer with RESET.
         peyvand::SynAck synAck;
         sendPacket(from, peyvand::MESSAGE_TYPE_SYN_ACK, synAck, pkt.session_id());
 
@@ -129,7 +129,7 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                    });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_PEX_REQUEST, [this](const auto& from, const PeerID& sender,
-                                                         const peyvand::Packet& pkt) {
+                                                             const peyvand::Packet& pkt) {
         peyvand::PexResponse resp;
         for (const auto& [id, s] : peerBook.established()) {
             if (id == sender) continue;
@@ -140,9 +140,8 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                 std::string(reinterpret_cast<const char*>(id.bytes().data()), id.bytes().size()));
             r->set_ipv4(s.endpoint.address().to_v4().to_uint());
             r->set_port(s.endpoint.port());
-
         }
-        sendPacket(from, peyvand::MESSAGE_TYPE_PEX_RESPONSE, resp, pkt.session_id());  
+        sendPacket(from, peyvand::MESSAGE_TYPE_PEX_RESPONSE, resp, pkt.session_id());
     });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_PEX_RESPONSE, [this](const auto& /*from*/,
@@ -433,7 +432,7 @@ void Peer::GoodbyeAll() {
     peyvand::Leave leave;
 
     for (const auto& [id, session] : peerBook.established())
-        sendPacketSync(session.endpoint, peyvand::MESSAGE_TYPE_LEAVE, leave, session.session_id); 
+        sendPacketSync(session.endpoint, peyvand::MESSAGE_TYPE_LEAVE, leave, session.session_id);
 }
 
 SQLite::Database& Peer::db() {

@@ -9,15 +9,15 @@
 #include <string>
 #include <unordered_map>
 
-// Selective Repeat over UDP
+//Selective Repeat over UDP
 class ReliableTransport {
   public:
-    // Selective Repeat rule: WINDOW <= SEQUENCE_SPACE / 2  (wraparound-safe)
+    //Selective Repeat rule: WINDOW <= SEQUENCE_SPACE / 2  (wraparound-safe)
     static constexpr int SEQUENCE_SPACE = 8;
     static constexpr int WINDOW_SIZE = SEQUENCE_SPACE / 2;
     static constexpr long START_TIMEOUT_MS = 500;
 
-    // Peer yeh teen cheezein deta hai:
+    //Peer yeh teen cheezein deta hai:
     using SendData = std::function<void(const PeerID& to, const peyvand::Data& data)>;
     using SendAck = std::function<void(const PeerID& to, const peyvand::Ack& ack)>;
     using Deliver = std::function<void(const PeerID& from, const std::string& payload)>;
@@ -26,18 +26,18 @@ class ReliableTransport {
 
     void send(const PeerID& to, const std::string& payload);
 
-    // dispatcher -> incoming
+    //dispatcher -> incoming
     void onData(const PeerID& from, const peyvand::Data& data);
     void onAck(const PeerID& from, const peyvand::Ack& ack);
 
     void tick();
-    // Drop sequence/outbox state for a peer after disconnect or session reset.
+    //Drop sequence/outbox state for a peer after disconnect or session reset.
     void forget(const PeerID& peer);
 
   private:
-    // ---- per-peer state ----
+    //---- per-peer state ----
     struct Connection {
-        // send side
+        //send side
         std::deque<std::string> outbox;
         int sendBase = 0;
         int nextSequenceNumber = 0;
@@ -47,12 +47,12 @@ class ReliableTransport {
         bool packetWasRetransmitted[SEQUENCE_SPACE] = {false};
         long lastSentTime[SEQUENCE_SPACE] = {0};
 
-        // receive side
+        //receive side
         int receiveBase = 0;
         bool packetReceived[SEQUENCE_SPACE] = {false};
         std::string receivedPacketData[SEQUENCE_SPACE];
 
-        // adaptive timeout
+        //adaptive timeout
         double averageRTT = 300;
         double currentTimeout = START_TIMEOUT_MS;
     };
