@@ -109,7 +109,14 @@ void finishDownload(const ActiveDownload& active, const std::shared_ptr<Download
     std::cout << "peyvand> " << std::flush;
 }
 
-// Runs on the io thread: gathers everything from SQLite/StorageService, then starts a worker thread.
+void printAsync(asio::io_context& context, std::string output) {
+    asio::post(context, [output = std::move(output)] {
+        std::cout << '\n' << output << "peyvand> " << std::flush;
+    });
+}
+
+// Gathers manifest, locations, and local chunks on the storage worker thread, then starts the
+// downloader back on the io thread so disk I/O never blocks networking.
 void startDownload(asio::io_context& context, Peer& peer, StorageNode& storage,
                    const ActiveDownload& active, const std::string& prefix,
                    const std::string& outPath) {
@@ -117,73 +124,98 @@ void startDownload(asio::io_context& context, Peer& peer, StorageNode& storage,
         std::cout << "A download is already running.\n";
         return;
     }
-    const auto files = matchingFiles(storage, prefix);
-    if (files.size() != 1) {
-        std::cout << (files.empty() ? "No available file matches that ID prefix.\n"
+
+    const PeerID selfId = peer.peerId();
+    storage.post([&context, &peer, &storage, active, prefix, outPath, selfId] {
+        const auto files = matchingFiles(storage, prefix);
+        if (files.size() != 1) {
+            printAsync(context, files.empty()
+                                    ? "No available file matches that ID prefix.\n"
                                     : "Prefix matches several files, use a longer one.\n");
-        return;
-    }
+            return;
+        }
 
-    auto job = std::make_shared<DownloadJob>();
-    job->manifest = files[0];
-    job->out = outPath;
-    const uint32_t n = job->manifest.chunkCount();
-    auto& svc = storage.service();
+        const peyvand::storage::FileManifest manifest = files[0];
+        const uint32_t n = manifest.chunkCount();
+        auto& svc = storage.service();
 
-    job->peers.push_back(peer.peerId());
-    job->holders.assign(n, {});
-    std::map<uint32_t, std::vector<uint8_t>> local;
-
-    for (uint32_t i = 0; i < n; ++i) {
-        for (const auto& loc : svc.locationsOf(job->manifest.fileId, i)) {
-            const auto id = StorageNode::toPeerId(loc);
-            if (!id) continue;
-            int idx = 0;
-            if (*id == peer.peerId()) {
-                auto data = svc.readLocalChunk(job->manifest.fileId, i);
-                if (!data) continue; // claimed but unreadable: do not count self as a holder
-                local[i] = std::move(*data);
-            } else {
-                if (!peer.peerBook.isEstablished(*id)) continue;
-                auto it = std::find(job->peers.begin(), job->peers.end(), *id);
-                if (it == job->peers.end()) {
-                    job->peers.push_back(*id);
-                    idx = static_cast<int>(job->peers.size()) - 1;
+        std::vector<std::vector<PeerID>> remoteLocations(n);
+        std::map<uint32_t, std::vector<uint8_t>> local;
+        for (uint32_t i = 0; i < n; ++i) {
+            for (const auto& loc : svc.locationsOf(manifest.fileId, i)) {
+                const auto id = StorageNode::toPeerId(loc);
+                if (!id) continue;
+                if (*id == selfId) {
+                    auto data = svc.readLocalChunk(manifest.fileId, i);
+                    if (data) local[i] = std::move(*data);
                 } else {
-                    idx = static_cast<int>(it - job->peers.begin());
+                    remoteLocations[i].push_back(*id);
                 }
             }
-            job->holders[i].push_back(idx);
         }
-    }
 
-    // ChunkQueue never counts a chunk with no holders as lost, so refuse up front.
-    std::vector<uint32_t> missing;
-    for (uint32_t i = 0; i < n; ++i)
-        if (job->holders[i].empty()) missing.push_back(i);
-    if (!missing.empty()) {
-        std::cout << "Cannot download: " << missing.size()
-                  << " chunk(s) have no reachable holder (first: " << missing.front() << ").\n";
-        return;
-    }
+        asio::post(context, [&context, &peer, &storage, active, manifest, outPath, selfId,
+                             remoteLocations = std::move(remoteLocations),
+                             local = std::move(local)]() mutable {
+            if (*active) {
+                std::cout << "\nA download is already running.\npeyvand> " << std::flush;
+                return;
+            }
 
-    job->src = std::make_unique<NetworkChunkSource>(context, peer, storage, job->manifest.fileId,
-                                                    job->peers, 0, std::move(local));
-    job->dl = std::make_unique<Downloader>(
-        n, job->holders, *job->src, static_cast<int>(job->peers.size()),
-        [m = job->manifest](uint32_t i, const std::vector<uint8_t>& d) {
-            return peyvand::storage::verifyChunk(m, i, d);
-        },
-        kDownloadTimeout);
+            auto job = std::make_shared<DownloadJob>();
+            job->manifest = std::move(manifest);
+            job->out = outPath;
+            const uint32_t chunkCount = job->manifest.chunkCount();
 
-    *active = job;
-    std::cout << "Downloading " << job->manifest.name << " (" << n << " chunks) from "
-              << job->peers.size() - 1 << " remote peer(s)\n";
+            job->peers.push_back(selfId);
+            job->holders.assign(chunkCount, {});
+            for (uint32_t i = 0; i < chunkCount; ++i) {
+                if (local.contains(i)) job->holders[i].push_back(0);
+                for (const auto& id : remoteLocations[i]) {
+                    if (!peer.peerBook.isEstablished(id)) continue;
+                    int idx = 0;
+                    auto it = std::find(job->peers.begin(), job->peers.end(), id);
+                    if (it == job->peers.end()) {
+                        job->peers.push_back(id);
+                        idx = static_cast<int>(job->peers.size()) - 1;
+                    } else {
+                        idx = static_cast<int>(it - job->peers.begin());
+                    }
+                    job->holders[i].push_back(idx);
+                }
+            }
 
-    // run() blocks, so it must never run on the io thread: that thread delivers the replies.
-    job->th = std::thread([&context, active, job] {
-        const bool ok = job->dl->run();
-        asio::post(context, [active, job, ok] { finishDownload(active, job, ok); });
+            // ChunkQueue never counts a chunk with no holders as lost, so refuse up front.
+            std::vector<uint32_t> missing;
+            for (uint32_t i = 0; i < chunkCount; ++i)
+                if (job->holders[i].empty()) missing.push_back(i);
+            if (!missing.empty()) {
+                std::cout << "\nCannot download: " << missing.size()
+                          << " chunk(s) have no reachable holder (first: " << missing.front()
+                          << ").\npeyvand> " << std::flush;
+                return;
+            }
+
+            job->src = std::make_unique<NetworkChunkSource>(
+                context, peer, storage, job->manifest.fileId, job->peers, 0, std::move(local));
+            job->dl = std::make_unique<Downloader>(
+                chunkCount, job->holders, *job->src, static_cast<int>(job->peers.size()),
+                [m = job->manifest](uint32_t i, const std::vector<uint8_t>& d) {
+                    return peyvand::storage::verifyChunk(m, i, d);
+                },
+                kDownloadTimeout);
+
+            *active = job;
+            std::cout << "\nDownloading " << job->manifest.name << " (" << chunkCount
+                      << " chunks) from " << job->peers.size() - 1
+                      << " remote peer(s)\npeyvand> " << std::flush;
+
+            // run() blocks, so it must never run on the io thread: that thread delivers the replies.
+            job->th = std::thread([&context, active, job] {
+                const bool ok = job->dl->run();
+                asio::post(context, [active, job, ok] { finishDownload(active, job, ok); });
+            });
+        });
     });
 }
 // addition end
@@ -254,20 +286,29 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                 std::cout << "Usage: publish <path>\n";
                 continue;
             }
-            const auto result = storage.service().publishFile(path);
-            if (!result.started) {
-                std::cout << "Publish failed to start: " << result.error << '\n';
-            } else {
-                std::cout << "Publishing " << path << " as "
-                          << peyvand::storage::toHex(result.fileId) << '\n';
-            }
+            std::cout << "Hashing and publishing " << path << "...\n";
+            storage.post([&context, &storage, path] {
+                const auto result = storage.service().publishFile(path);
+                std::ostringstream out;
+                if (!result.started) {
+                    out << "Publish failed to start: " << result.error << '\n';
+                } else {
+                    out << "Publishing " << path << " as "
+                        << peyvand::storage::toHex(result.fileId) << '\n';
+                }
+                printAsync(context, out.str());
+            });
         } else if (command == "files") {
-            const auto files = storage.service().availableFiles();
-            if (files.empty()) std::cout << "No shared files are available yet.\n";
-            for (const auto& file : files) {
-                std::cout << peyvand::storage::toHex(file.fileId) << "  " << file.name << "  "
-                          << file.fileSize << " bytes, " << file.chunkCount() << " chunks\n";
-            }
+            storage.post([&context, &storage] {
+                const auto files = storage.service().availableFiles();
+                std::ostringstream out;
+                if (files.empty()) out << "No shared files are available yet.\n";
+                for (const auto& file : files) {
+                    out << peyvand::storage::toHex(file.fileId) << "  " << file.name << "  "
+                        << file.fileSize << " bytes, " << file.chunkCount() << " chunks\n";
+                }
+                printAsync(context, out.str());
+            });
         } else if (command == "where" || command == "status") {
             std::string prefix;
             commandLine >> prefix;
@@ -275,56 +316,67 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                 std::cout << "Usage: " << command << " <file-id-prefix>\n";
                 continue;
             }
-            if (command == "status" && prefix.size() == 64) {
-                const auto hash = peyvand::storage::hashFromHex(prefix);
-                if (!hash) {
-                    std::cout << "File ID must contain 64 hexadecimal characters.\n";
-                    continue;
-                }
-                const auto status = storage.service().publishStatus(*hash);
-                if (status == peyvand::storage::PublishStatus::Unknown) {
-                    std::cout << "This peer has no publish job for " << prefix << ".\n";
-                } else {
-                    std::cout << prefix << ": publishing is " << publishStatusName(status) << ".\n";
-                }
-                continue;
-            }
-            const auto files = matchingFiles(storage, prefix);
-            if (files.empty()) {
-                std::cout << "No available file matches that ID prefix.\n";
-                continue;
-            }
-            for (const auto& file : files) {
-                const auto id = peyvand::storage::toHex(file.fileId);
-                if (command == "status") {
-                    std::cout << id << ": publish status is "
-                              << publishStatusName(storage.service().publishStatus(file.fileId))
-                              << '\n';
-                } else {
-                    std::cout << id << " (" << file.name << ")\n";
-                    for (uint32_t index = 0; index < file.chunkCount(); ++index) {
-                        std::cout << "  chunk " << index << ":";
-                        for (const auto& holder :
-                             storage.service().locationsOf(file.fileId, index)) {
-                            const auto peerId = StorageNode::toPeerId(holder);
-                            std::cout << ' ' << (peerId ? peerId->short_tag() : "<invalid-id>");
+            storage.post([&context, &storage, command, prefix] {
+                std::ostringstream out;
+                if (command == "status" && prefix.size() == 64) {
+                    const auto hash = peyvand::storage::hashFromHex(prefix);
+                    if (!hash) {
+                        out << "File ID must contain 64 hexadecimal characters.\n";
+                    } else {
+                        const auto status = storage.service().publishStatus(*hash);
+                        if (status == peyvand::storage::PublishStatus::Unknown) {
+                            out << "This peer has no publish job for " << prefix << ".\n";
+                        } else {
+                            out << prefix << ": publishing is " << publishStatusName(status)
+                                << ".\n";
                         }
-                        std::cout << '\n';
+                    }
+                    printAsync(context, out.str());
+                    return;
+                }
+                const auto files = matchingFiles(storage, prefix);
+                if (files.empty()) {
+                    out << "No available file matches that ID prefix.\n";
+                    printAsync(context, out.str());
+                    return;
+                }
+                for (const auto& file : files) {
+                    const auto id = peyvand::storage::toHex(file.fileId);
+                    if (command == "status") {
+                        out << id << ": publish status is "
+                            << publishStatusName(storage.service().publishStatus(file.fileId))
+                            << '\n';
+                    } else {
+                        out << id << " (" << file.name << ")\n";
+                        for (uint32_t index = 0; index < file.chunkCount(); ++index) {
+                            out << "  chunk " << index << ":";
+                            for (const auto& holder :
+                                 storage.service().locationsOf(file.fileId, index)) {
+                                const auto peerId = StorageNode::toPeerId(holder);
+                                out << ' ' << (peerId ? peerId->short_tag() : "<invalid-id>");
+                            }
+                            out << '\n';
+                        }
                     }
                 }
-            }
+                printAsync(context, out.str());
+            });
         } else if (command == "local") {
-            bool any = false;
-            for (const auto& file : storage.service().availableFiles()) {
-                for (uint32_t index = 0; index < file.chunkCount(); ++index) {
-                    if (storage.service().readLocalChunk(file.fileId, index)) {
-                        std::cout << peyvand::storage::toHex(file.fileId) << " chunk " << index
-                                  << '\n';
-                        any = true;
+            storage.post([&context, &storage] {
+                std::ostringstream out;
+                bool any = false;
+                for (const auto& file : storage.service().availableFiles()) {
+                    for (uint32_t index = 0; index < file.chunkCount(); ++index) {
+                        if (storage.service().readLocalChunk(file.fileId, index)) {
+                            out << peyvand::storage::toHex(file.fileId) << " chunk " << index
+                                << '\n';
+                            any = true;
+                        }
                     }
                 }
-            }
-            if (!any) std::cout << "No local chunks for available files.\n";
+                if (!any) out << "No local chunks for available files.\n";
+                printAsync(context, out.str());
+            });
         
         //download command 
         } else if (command == "download") {

@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
 
         asio::io_context ctx;
         Peer peer(ctx, port, db);
-        StorageNode storage(peer, data_dir / "storage");
+        StorageNode storage(ctx, peer, data_dir / "storage");
         storage.recover();
 
         peer.loadKnownPeers();

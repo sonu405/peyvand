@@ -12,7 +12,7 @@ cmake --build --preset debug
 
 
 ./build/debug/apps/peer/peyvand_peer --data-dir build/data/peer_1 --port 9001
-./build/debug/apps/peer/peyvand_peer --data-dir build/data/peer_1 --port 9001 --bootstrap_file=build/data/peer_1/bootstrapFile
+./build/debug/apps/peer/peyvand_peer --data-dir build/data/peer_2 --port 9002 --bootstrap_file=build/data/peer_1/bootstrapFile
 
 Generating Loss
 
