@@ -31,6 +31,8 @@ class ReliableTransport {
     void onAck(const PeerID& from, const peyvand::Ack& ack);
 
     void tick();
+    // Drop sequence/outbox state for a peer after disconnect or session reset.
+    void forget(const PeerID& peer);
 
   private:
     // ---- per-peer state ----

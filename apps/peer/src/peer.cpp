@@ -63,20 +63,32 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
                                                      const peyvand::Packet& pkt) {
         if (sender == peerId_) return; //peer finding itself in bootstrap file
 
+        // Deterministic simultaneous-open tie-breaker: if both peers already sent SYN,
+        // the smaller PeerID keeps its outbound SYN so both converge on one session_id.
+        if (peerBook.hasSynSentCandidate(from) && peerId_ < sender) {
+            spdlog::debug("simultaneous SYN from {}, keeping our session", sender.short_tag());
+            return;
+        }
+
         //adding to known peers
         auto now = std::chrono::steady_clock::now();
-        const bool wasEstablished = peerBook.isEstablished(sender);
+        const auto* prev = peerBook.session(sender);
+        const bool sessionChanged = prev && prev->session_id != pkt.session_id();
+        const bool wasEstablished = prev != nullptr && !sessionChanged;
+        if (sessionChanged) removeEstablishedPeer(sender);
 
         peerBook.removeCandidate(from); //remove if one sending the SYN is in our candidate list.
         peerBook.updateToKnown(sender, from, now);
         peerBook.updateToEstablished(sender, from, now, pkt.session_id());
-        if (!wasEstablished) notifyPeerUp(sender);
 
         spdlog::info("established with {}", sender.short_tag());
 
+        // Send SYN_ACK before notifyPeerUp() so the initiator receives SYN_ACK before any
+        // DATA frames (chat hello, storage ManifestRequest) and does not answer with RESET.
         peyvand::SynAck synAck;
-
         sendPacket(from, peyvand::MESSAGE_TYPE_SYN_ACK, synAck, pkt.session_id());
+
+        if (!wasEstablished) notifyPeerUp(sender);
     });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_SYN_ACK, [this](const auto& from, const PeerID& sender,
@@ -86,17 +98,21 @@ Peer::Peer(asio::io_context& ctx, uint16_t port, SQLite::Database& db) :
             return;
         }
 
-        //Sending PEX request
-        peyvand::PexRequest pexReq;
-        sendPacket(from, peyvand::MESSAGE_TYPE_PEX_REQUEST, pexReq, pkt.session_id());
-        spdlog::info("sending PEX request to: {}", sender.short_tag());
-
         const auto now = std::chrono::steady_clock::now();
-        const bool wasEstablished = peerBook.isEstablished(sender);
+        const auto* prev = peerBook.session(sender);
+        const bool sessionChanged = prev && prev->session_id != pkt.session_id();
+        const bool wasEstablished = prev != nullptr && !sessionChanged;
+        if (sessionChanged) removeEstablishedPeer(sender);
+
         peerBook.updateToKnown(sender, from, now);
         peerBook.updateToEstablished(sender, from, now, pkt.session_id());
         if (!wasEstablished) notifyPeerUp(sender);
         spdlog::info("established with {}", sender.short_tag());
+
+        //Sending PEX request
+        peyvand::PexRequest pexReq;
+        sendPacket(from, peyvand::MESSAGE_TYPE_PEX_REQUEST, pexReq, pkt.session_id());
+        spdlog::info("sending PEX request to: {}", sender.short_tag());
     });
 
     dispatcher_.on(peyvand::MESSAGE_TYPE_LEAVE, [this](const auto& /*from*/, const PeerID& sender,
@@ -214,6 +230,7 @@ void Peer::notifyPeerUp(const PeerID& id) {
 
 void Peer::notifyPeerDown(const PeerID& id) {
     mux_.forget(id);
+    if (reliable_) reliable_->forget(id);
     for (const PeerListener& listener : peerDownListeners_) {
         try {
             listener(id);

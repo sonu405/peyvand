@@ -99,6 +99,12 @@ bool PeerBook::Book::completeCandidate(const Endpoint& ep, const PeerID& id, uin
     return true;
 }
 
+bool PeerBook::Book::hasSynSentCandidate(const Endpoint& ep) const {
+    return std::ranges::any_of(candidates_, [&](const Candidate& c) {
+        return c.endpoint == ep && c.state == Candidate::State::SynSent;
+    });
+}
+
 void PeerBook::Book::removeCandidate(const Endpoint& ep) {
     std::erase_if(candidates_, [&](const Candidate& c) { return c.endpoint == ep; });
 }

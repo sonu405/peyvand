@@ -57,6 +57,7 @@ class Book {
     std::vector<Probe> dueCandidates(TimePoint now, Duration retry, int maxAttempts);
 
     bool completeCandidate(const Endpoint& ep, const PeerID& id, uint32_t session_id);
+    bool hasSynSentCandidate(const Endpoint& ep) const;
     void removeCandidate(const Endpoint& ep);
     void removeEstablished(const PeerID& id);
     std::vector<PeerID> expireEstablished(Duration timeout);
