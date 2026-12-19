@@ -216,3 +216,83 @@ project.
 send when the queue is full.
 - Session lifetime. Tie sequence spaces to a session (reset on each handshake),
 so a restarted peer's sequence 1 isn't mistaken for a duplicate.
+
+# CI/CD Pipeline
+Here is the menu, grouped by purpose. "CD" for a peer-to-peer app means producing releases and a demo environment, since there is no server to deploy to.
+
+## 1. Build (the foundation)
+| Item | Notes |
+|---|---|
+| **GitHub Actions workflow: configure, build, `ctest`** | Uses your `CMakePresets.json`. Everything else hangs off this. |
+| **vcpkg binary caching** | The first build compiles protobuf, asio and the rest, which takes many minutes. A cache (GitHub Actions cache or NuGet feed) makes later runs take about a minute. This is the single biggest CI speed factor. |
+| **Build matrix** | GCC and Clang, Debug and Release. Add the Android/Termux build as a cross-compile job once the basics work. |
+| **Dependency pinning** | You have `builtin-baseline`, so keep it. Add Dependabot or a scheduled job to bump it. |
+
+## 2. Tests
+| Item | Notes |
+|---|---|
+| **Unit tests via CTest and GoogleTest** | You have no tests yet, so this is the main gap. The pure logic (`PeerBook`, bootstrap parser, `PeerID`, `Bitfield`, `Manifest`, migrations) is easy to test. |
+| **Sanitizer jobs** | ASan, UBSan and (for the single-threaded core) TSan if you add worker threads. They would have caught most bugs we hit earlier. |
+| **Integration test** | A script that starts 3 peers locally and checks that they establish, then publishes a file and downloads it. This is your end-to-end test. |
+| **Network fault tests** | Run the integration test under `tc netem` loss, duplication and delay (needs a privileged runner or a container with `NET_ADMIN`). |
+| **Coverage** | `gcov` or `llvm-cov` with a report artifact. Optional. |
+
+## 3. Code quality
+| Item | Notes |
+|---|---|
+| **`clang-format --dry-run` check** | You already have `.clang-format` and `.githooks`. CI enforces what the hook only suggests, since hooks can be skipped. |
+| **`clang-tidy`** | Run on changed files, or the whole project on a schedule. Start with a small check set. |
+| **`-Werror` in CI only** | Warnings fail CI but not local builds. |
+| **cppcheck** | A cheap second opinion. |
+| **Commit message and PR checks** | Conventional commits and a PR template. Low value for a small team, but it helps releases. |
+
+## 4. Security
+| Item | Notes |
+|---|---|
+| **CodeQL for C++** | Free for public repos. |
+| **Secret scanning and Dependabot alerts** | Settings toggles. |
+| **Fuzzing** | libFuzzer targets for the packet parser, `ChannelMux::onFrame`, the bootstrap parser and the storage message handlers. This fits your project unusually well, since everything parses untrusted UDP input. Run a short fuzz in CI and longer on a schedule. |
+| **SBOM** | Generated from the vcpkg manifest. Optional. |
+
+## 5. Packaging and release
+| Item | Notes |
+|---|---|
+| **Release builds on tags** | Push `v0.1.0` and CI builds, then attaches binaries to a GitHub Release. |
+| **Linux binary packaging** | A static or AppImage-style build, or a `.deb` through CPack. |
+| **Android/Termux artifact** | Cross-compiled binary for your Termux target. |
+| **Changelog generation** | From conventional commits. |
+| **Versioning** | Take the version from the git tag into the binary (a `--version` flag). |
+
+## 6. "Deployment"
+| Item | Notes |
+|---|---|
+| **Dockerfile (multi-stage)** | Small runtime image. |
+| **`docker compose` demo** | Four peers and a bootstrap file, one command (`docker compose up`). It's also a good way to run the network fault tests above. |
+| **Publish the image to GHCR** | On tags. |
+| **Nightly soak test** | A scheduled job that runs a multi-peer network for an hour with churn and fails on crashes or leaked state. |
+
+## 7. Docs and repo hygiene
+| Item | Notes |
+|---|---|
+| **Docs build and publish** | Doxygen or just rendered Markdown on GitHub Pages. |
+| **Branch protection** | Require CI to pass and one review before merging to `main`. This turns CI from advice into a gate. |
+| **CODEOWNERS** | Useful for the "one owner per area" split you're doing with your teammate. |
+| **Issue and PR templates** | A small time saver. |
+| **Status badges in the README** | Visible proof that it works. |
+
+## Suggested order
+1. Basic build and test workflow (even with one placeholder test)
+2. vcpkg binary caching
+3. Format check
+4. Real unit tests, wired into CTest
+5. Sanitizers
+6. Branch protection
+7. Integration test with multiple peers
+8. Docker image and compose demo
+9. Release on tags
+10. Fuzzing, clang-tidy, CodeQL
+11. Nightly soak test and fault injection
+
+Items 1 to 3 give you a working pipeline in one sitting, and 4 and 5 are where the real value starts. One dependency to be aware of: most of the later items need real tests, so the storage refactor and the unit tests we skipped will pay off here.
+
+Want to start with item 1? Please tell me whether CI runs on GitHub Actions (the repo has an Actions tab) and whether Linux-only is enough for the first version.

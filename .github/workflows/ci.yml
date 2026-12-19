@@ -162,6 +162,7 @@ jobs:
           cmake --preset ${{ matrix.preset }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DPEYVAND_BUILD_TESTS=ON
 
       # Android: no compiler flags. The android-* presets already select the NDK
       # toolchain and the arm64-android vcpkg triplet.
@@ -197,9 +198,10 @@ jobs:
           path: build/${{ matrix.preset }}/apps/peer/peyvand_peer
           if-no-files-found: error
 
-      # (Test step removed on purpose, to be added when real tests exist:
-      #    ctest --test-dir build/${{ matrix.preset }} --output-on-failure --no-tests=error )
-      #  Android binaries can't run on the runner, so that step needs "if: !matrix.android".
+      # Run the Catch2 test suite on Linux runners (Android binaries can't run here).
+      - name: Test
+        if: ${{ !matrix.android }}
+        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --no-tests=error
 
   # ════════════════════════════════════════════════════════════════════════════
   # JOB 2: format check. Runs IN PARALLEL with "build" on its own machine. It needs
