@@ -1,0 +1,49 @@
+name: CI
+
+on:  # TRIGGER: run on pushes to main and on every pull request
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build: # one JOB, named "build"
+    runs-on: ubuntu-24.04  # RUNNER: a fresh Ubuntu VM
+    timeout-minutes: 60
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+
+    steps: # STEPS run in order; if one fails, the rest stop and the run is red
+      - uses: actions/checkout@v4 # an ACTION: get the code
+
+      - name: Install CMake
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: "~4.0"
+
+      - run: cmake --version && g++-14 --version
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config autoconf automake libtool g++-14
+
+      - name: Get vcpkg
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Configure
+        run: cmake --preset debug -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+
+      - name: Build
+        run: cmake --build --preset debug
+
+      - name: Test
+        run: ctest --test-dir build/debug --output-on-failure
