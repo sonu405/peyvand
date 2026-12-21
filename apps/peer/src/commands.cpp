@@ -77,9 +77,14 @@ constexpr std::array<CommandEntry, 10> kCommands = {{
              std::cout << "Usage: publish <path>\n";
              return true;
          }
-         const auto res = app.publish(path);
-         if (!res.started) std::cout << "Publish failed to start: " << res.error << '\n';
-         else std::cout << "Publishing " << path << " as " << peyvand::storage::toHex(res.fileId) << '\n';
+         std::cout << "Hashing and publishing " << path << "...\n";
+         app.publishAsync(path, [path](const peyvand::storage::PublishResult& res) {
+             if (!res.started) std::cout << "\nPublish failed to start: " << res.error;
+             else
+                 std::cout << "\nPublishing " << path << " as "
+                           << peyvand::storage::toHex(res.fileId);
+             std::cout << "\npeyvand> " << std::flush;
+         });
          return true;
      }},
     {"files", "files [id-prefix]", "show available shared files",
@@ -117,7 +122,8 @@ constexpr std::array<CommandEntry, 10> kCommands = {{
                        << ")\n";
              for (std::size_t i = 0; i < f.holders.size(); ++i) {
                  std::cout << "  chunk " << i << ":";
-                 for (const auto& h : f.holders[i]) std::cout << ' ' << h.short_tag();
+                 for (const auto& h : f.holders[i])
+                     std::cout << ' ' << h.short_tag();
                  std::cout << '\n';
              }
          }
@@ -151,7 +157,8 @@ constexpr std::array<CommandEntry, 10> kCommands = {{
              if (!st) std::cout << "File ID must contain 64 hexadecimal characters.\n";
              else if (*st == peyvand::storage::PublishStatus::Unknown)
                  std::cout << "This peer has no publish job for " << prefix << ".\n";
-             else std::cout << prefix << ": publishing is " << statusName(*st) << ".\n";
+             else
+                 std::cout << prefix << ": publishing is " << statusName(*st) << ".\n";
              return true;
          }
          const auto files = app.files(prefix);
@@ -172,15 +179,16 @@ constexpr std::array<CommandEntry, 10> kCommands = {{
          }
          const auto res = app.startDownload(prefix, outPath, [](const DownloadResult& r) {
              std::cout << "\n--- download finished ---\n";
-             for (const auto& line : r.peerLines) std::cout << "  " << line << '\n';
+             for (const auto& line : r.peerLines)
+                 std::cout << "  " << line << '\n';
              std::cout << "  lost chunks: " << r.lostChunks << '\n';
              std::cout << (r.ok ? "File written and verified: " + r.outputPath.string() : r.error)
                        << "\npeyvand> " << std::flush;
          });
          if (!res.started) std::cout << res.error << '\n';
          else {
-             std::cout << "Downloading " << res.fileName << " (" << res.chunkCount << " chunks) from "
-                       << res.remotePeerCount << " remote peer(s)\n";
+             std::cout << "Downloading " << res.fileName << " (" << res.chunkCount
+                       << " chunks) from " << res.remotePeerCount << " remote peer(s)\n";
          }
          return true;
      }},
@@ -189,7 +197,8 @@ constexpr std::array<CommandEntry, 10> kCommands = {{
          std::string msg;
          std::getline(args >> std::ws, msg);
          if (msg.empty()) std::cout << "Usage: chat <message>\n";
-         else if (!app.sendChat(msg)) std::cout << "No established peers to send to.\n";
+         else if (!app.sendChat(msg))
+             std::cout << "No established peers to send to.\n";
          return true;
      }},
     {"quit", "quit", "stop the peer",
@@ -212,7 +221,7 @@ const CommandEntry* findCommand(std::string_view name) {
     return nullptr;
 }
 
-} // namespace
+} //namespace
 
 asio::awaitable<void> commandLoop(PeerApp& app) {
     asio::posix::stream_descriptor input(app.context(), ::dup(STDIN_FILENO));

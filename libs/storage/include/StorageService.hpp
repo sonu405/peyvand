@@ -52,6 +52,7 @@ struct StorageConfig {
     Millis rebalanceInterval{5000};       //rebalance interval
     uint32_t maxChunkBytes = 1024 * 1024; //maximum chunk size
     uint32_t maxChunkCount = 65536;       //maximum chunks in a manifest
+    uint32_t maxInFlightPerPeer = 1;      //concurrent remote StoreChunk sends per peer per job
 };
 
 enum class PublishStatus {
@@ -113,7 +114,8 @@ class StorageService {
     struct ChunkJob {
         std::set<PeerId> confirmed;       //peers that confirmed storage
         std::map<PeerId, Millis> pending; //peers waiting to respond
-        std::set<PeerId> tried;           //peers already asked
+        std::vector<PeerId> queued;       //planned peers waiting for an in-flight slot
+        std::set<PeerId> tried;           //peers already asked or queued
     };
     struct PublishJob {
         FileManifest manifest;
@@ -138,6 +140,7 @@ class StorageService {
     void assignSlot(PublishJob& job, uint32_t index, const PeerId& peer);
     void slotFailed(PublishJob& job, uint32_t index, const PeerId& peer);
     void refill(PublishJob& job, uint32_t index);
+    void pumpJob(PublishJob& job);
     std::optional<PeerId> pickReplacement(const PublishJob& job, uint32_t index) const;
     uint32_t chunksAssignedTo(const PublishJob& job, const PeerId& peer) const;
     std::optional<std::vector<uint8_t>> loadChunkForSend(PublishJob& job, uint32_t index);

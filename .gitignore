@@ -40,3 +40,4 @@
 /clang-tidy-fixes.patch
 
 /tests/
+/docs/*.bin

@@ -54,7 +54,6 @@ class Peer {
     void sendPacket(const asio::ip::udp::endpoint& to, peyvand::MessageType type, const Msg& body,
                     uint32_t session_id) {
         peyvand::Packet pkt;
-        pkt.set_id(nextId_++);
         pkt.set_sender_id(std::string(reinterpret_cast<const char*>(peerId_.bytes().data()),
                                       peerId_.bytes().size()));
         pkt.set_type(type);
@@ -79,9 +78,8 @@ class Peer {
 
     template <std::derived_from<google::protobuf::Message> Msg>
     bool sendPacketSync(const asio::ip::udp::endpoint& to, peyvand::MessageType type,
-                        const Msg& body, uint32_t session_id)  { //added session id
+                        const Msg& body, uint32_t session_id) { //added session id
         peyvand::Packet pkt;
-        pkt.set_id(nextId_++);
         pkt.set_sender_id(std::string(reinterpret_cast<const char*>(peerId_.bytes().data()),
                                       peerId_.bytes().size()));
         pkt.set_type(type);
@@ -140,9 +138,6 @@ class Peer {
 
     std::vector<PeerListener> peerUpListeners_;
     std::vector<PeerListener> peerDownListeners_;
-
-    //Packet id's
-    uint64_t nextId_ = 1;
 
     PeerID load_or_create_identity(SQLite::Database& db);
 };

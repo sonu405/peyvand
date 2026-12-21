@@ -47,7 +47,7 @@ class Book {
     bool isEstablished(const PeerID& id) const;
     bool isEstablished(const Endpoint& ep) const;
 
-    // Returns the session if present, so the dispatcher can also check the endpoint.
+    //Returns the session if present, so the dispatcher can also check the endpoint.
     const Established* session(const PeerID& id) const;
 
     void updateToEstablished(const PeerID& id, const Endpoint& ep, TimePoint now,
@@ -57,6 +57,7 @@ class Book {
     std::vector<Probe> dueCandidates(TimePoint now, Duration retry, int maxAttempts);
 
     bool completeCandidate(const Endpoint& ep, const PeerID& id, uint32_t session_id);
+    bool hasSynSentCandidate(const Endpoint& ep) const;
     void removeCandidate(const Endpoint& ep);
     void removeEstablished(const PeerID& id);
     std::vector<PeerID> expireEstablished(Duration timeout);
@@ -65,9 +66,9 @@ class Book {
     size_t loadKnownAsCandidates(SQLite::Database& db, size_t maxRows);
     bool touch(const PeerID& id, const Endpoint& ep, uint32_t session_id);
 
-    // Getters
+    //Getters
     std::unordered_map<PeerID, Established>& established();
-    // uint32_t session_id();
+    //uint32_t session_id();
 
   private:
     vector<Candidate> candidates_;
@@ -75,4 +76,4 @@ class Book {
     std::unordered_map<PeerID, Established> established_;
 };
 
-} // namespace PeerBook
+} //namespace PeerBook

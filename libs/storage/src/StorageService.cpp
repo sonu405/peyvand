@@ -138,13 +138,13 @@ PublishResult StorageService::publishFile(const std::filesystem::path& path) {
     job.chunks.resize(manifest.chunkCount());
     PublishJob& stored = jobs_.emplace(manifest.fileId, std::move(job)).first->second;
 
-    for (uint32_t i = 0; i < manifest.chunkCount() && stored.status == PublishStatus::InProgress;
-         ++i) {
+    for (uint32_t i = 0; i < manifest.chunkCount(); ++i) {
         for (const PeerId& peer : plan.holders[i]) {
-            if (stored.status != PublishStatus::InProgress) { break; }
-            assignSlot(stored, i, peer);
+            stored.chunks[i].queued.push_back(peer);
+            stored.chunks[i].tried.insert(peer);
         }
     }
+    pumpJob(stored);
     checkJob(stored);
 
     result.started = true;
@@ -201,27 +201,81 @@ void StorageService::assignSlot(PublishJob& job, uint32_t index, const PeerId& p
 void StorageService::slotFailed(PublishJob& job, uint32_t index, const PeerId& peer) {
     ChunkJob& chunk = job.chunks[index];
     chunk.pending.erase(peer);
+    auto queuedIt = std::find(chunk.queued.begin(), chunk.queued.end(), peer);
+    if (queuedIt != chunk.queued.end()) { chunk.queued.erase(queuedIt); }
     if (chunk.confirmed.erase(peer) > 0) { db_.removeLocation(job.manifest.fileId, index, peer); }
     refill(job, index);
 }
 
 void StorageService::refill(PublishJob& job, uint32_t index) {
     while (job.status == PublishStatus::InProgress) {
-        const ChunkJob& chunk = job.chunks[index];
-        if (chunk.confirmed.size() + chunk.pending.size() >= config_.replicas) { return; }
+        ChunkJob& chunk = job.chunks[index];
+        if (chunk.confirmed.size() + chunk.pending.size() + chunk.queued.size() >=
+            config_.replicas) {
+            return;
+        }
         std::optional<PeerId> peer = pickReplacement(job, index);
         if (!peer) {
             job.status = PublishStatus::Failed;
             return;
         }
-        assignSlot(job, index, *peer);
+        chunk.queued.push_back(*peer);
+        chunk.tried.insert(*peer);
+    }
+}
+
+void StorageService::pumpJob(PublishJob& job) {
+    if (job.status != PublishStatus::InProgress) { return; }
+
+    std::map<PeerId, uint32_t> inFlight;
+    for (const ChunkJob& chunk : job.chunks) {
+        for (const auto& [peer, _] : chunk.pending) {
+            ++inFlight[peer];
+        }
+    }
+
+    //Store local slots first so disk fsyncs finish before remote timeout clocks start.
+    for (uint32_t i = 0; i < job.chunks.size() && job.status == PublishStatus::InProgress; ++i) {
+        auto& queued = job.chunks[i].queued;
+        auto it = std::find(queued.begin(), queued.end(), self_);
+        if (it != queued.end()) {
+            queued.erase(it);
+            assignSlot(job, i, self_);
+        }
+    }
+
+    //Send at most maxInFlightPerPeer remote StoreChunk requests per peer so chunks don't expire
+    //while sitting behind a large backlog in ReliableTransport's outbox.
+    bool progress = true;
+    while (progress && job.status == PublishStatus::InProgress) {
+        progress = false;
+        for (uint32_t i = 0; i < job.chunks.size() && job.status == PublishStatus::InProgress;
+             ++i) {
+            auto& queued = job.chunks[i].queued;
+            for (size_t q = 0; q < queued.size(); ++q) {
+                const PeerId peer = queued[q];
+                if (peer != self_ && config_.maxInFlightPerPeer > 0 &&
+                    inFlight[peer] >= config_.maxInFlightPerPeer) {
+                    continue;
+                }
+                queued.erase(queued.begin() + static_cast<std::ptrdiff_t>(q));
+                assignSlot(job, i, peer);
+                if (peer != self_) { ++inFlight[peer]; }
+                progress = true;
+                break;
+            }
+            if (progress) { break; }
+        }
     }
 }
 
 uint32_t StorageService::chunksAssignedTo(const PublishJob& job, const PeerId& peer) const {
     uint32_t count = 0;
     for (const ChunkJob& chunk : job.chunks) {
-        if (chunk.confirmed.count(peer) > 0 || chunk.pending.count(peer) > 0) { ++count; }
+        if (chunk.confirmed.count(peer) > 0 || chunk.pending.count(peer) > 0 ||
+            std::find(chunk.queued.begin(), chunk.queued.end(), peer) != chunk.queued.end()) {
+            ++count;
+        }
     }
     return count;
 }
@@ -266,6 +320,7 @@ void StorageService::expireJobs(Millis now) {
                 if (job.status == PublishStatus::InProgress) { slotFailed(job, i, peer); }
             }
         }
+        pumpJob(job);
         checkJob(job);
     }
 }
@@ -330,10 +385,13 @@ void StorageService::onPeerLeft(const PeerId& peer) {
         if (job.status != PublishStatus::InProgress) { continue; }
         for (uint32_t i = 0;
              i < job.manifest.chunkCount() && job.status == PublishStatus::InProgress; ++i) {
-            if (job.chunks[i].pending.count(peer) > 0 || job.chunks[i].confirmed.count(peer) > 0) {
+            if (job.chunks[i].pending.count(peer) > 0 || job.chunks[i].confirmed.count(peer) > 0 ||
+                std::find(job.chunks[i].queued.begin(), job.chunks[i].queued.end(), peer) !=
+                    job.chunks[i].queued.end()) {
                 slotFailed(job, i, peer);
             }
         }
+        pumpJob(job);
         checkJob(job);
     }
 
@@ -537,6 +595,7 @@ void StorageService::onStorageAck(const PeerId& from, const pb::StorageAck& mess
     } else if (wasPending) {
         refill(job, index);
     }
+    pumpJob(job);
     checkJob(job);
 }
 

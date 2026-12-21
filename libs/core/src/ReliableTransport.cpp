@@ -126,3 +126,7 @@ void ReliableTransport::tick() {
         pump(id, c);
     }
 }
+
+void ReliableTransport::forget(const PeerID& peer) {
+    conns_.erase(peer);
+}

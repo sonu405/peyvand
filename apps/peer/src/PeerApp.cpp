@@ -36,7 +36,8 @@ class AppLogSink final : public spdlog::sinks::base_sink<std::mutex> {
         spdlog::memory_buf_t formatted;
         formatter_->format(msg, formatted);
         std::string text = fmt::to_string(formatted);
-        while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+        while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
+            text.pop_back();
         if (push_) push_(std::move(text));
     }
     void flush_() override {}
@@ -45,13 +46,36 @@ class AppLogSink final : public spdlog::sinks::base_sink<std::mutex> {
     std::function<void(std::string)> push_;
 };
 
-} // namespace
+template <typename Fn>
+auto callOnStorage(StorageNode& storage, std::atomic<bool>& stopped, Fn&& fn) {
+    using R = std::invoke_result_t<Fn>;
+    if (stopped.load()) {
+        if constexpr (std::is_void_v<R>) return;
+        else
+            return R{};
+    }
+    std::promise<R> promise;
+    auto future = promise.get_future();
+    storage.post([&promise, f = std::forward<Fn>(fn)]() mutable {
+        try {
+            if constexpr (std::is_void_v<R>) {
+                f();
+                promise.set_value();
+            } else {
+                promise.set_value(f());
+            }
+        } catch (...) { promise.set_exception(std::current_exception()); }
+    });
+    return future.get();
+}
+
+} //namespace
 
 struct PeerApp::DownloadJob {
     peyvand::storage::FileManifest manifest;
     std::filesystem::path out;
-    std::vector<PeerID> peers;             // index 0 = this peer
-    std::vector<std::vector<int>> holders; // ChunkQueue keeps a reference, so declare before dl
+    std::vector<PeerID> peers;             //index 0 = this peer
+    std::vector<std::vector<int>> holders; //ChunkQueue keeps a reference, so declare before dl
     std::unique_ptr<NetworkChunkSource> src;
     std::unique_ptr<Downloader> dl;
     std::thread thread;
@@ -186,22 +210,28 @@ std::vector<FileSummary> PeerApp::filesUnsafe(std::string_view idPrefix) const {
     return out;
 }
 
+void PeerApp::postStorage(std::function<void()> fn) {
+    if (stopped_.load()) return;
+    storage_.post(std::move(fn));
+}
+
 AppSnapshot PeerApp::snapshot() {
-    return onIo([this] {
-        AppSnapshot snap;
-        snap.selfId = peer_.peerId().to_string();
-        snap.selfTag = peer_.peerId().short_tag();
-        snap.port = peer_.port();
-        snap.downloading = activeDownload_ != nullptr;
-        if (activeDownload_) snap.activeDownloadName = activeDownload_->manifest.name;
-        snap.peers = peersUnsafe();
-        snap.files = filesUnsafe("");
-        for (const auto& f : snap.files) {
-            snap.localChunkCount += static_cast<std::size_t>(
-                std::count(f.localChunks.begin(), f.localChunks.end(), true));
-        }
-        return snap;
+    AppSnapshot snap = onIo([this] {
+        AppSnapshot s;
+        s.selfId = peer_.peerId().to_string();
+        s.selfTag = peer_.peerId().short_tag();
+        s.port = peer_.port();
+        s.downloading = activeDownload_ != nullptr;
+        if (activeDownload_) s.activeDownloadName = activeDownload_->manifest.name;
+        s.peers = peersUnsafe();
+        return s;
     });
+    snap.files = callOnStorage(storage_, stopped_, [this] { return filesUnsafe(""); });
+    for (const auto& f : snap.files) {
+        snap.localChunkCount +=
+            static_cast<std::size_t>(std::count(f.localChunks.begin(), f.localChunks.end(), true));
+    }
+    return snap;
 }
 
 std::vector<PeerInfo> PeerApp::peers() {
@@ -209,22 +239,39 @@ std::vector<PeerInfo> PeerApp::peers() {
 }
 
 std::vector<FileSummary> PeerApp::files(std::string_view idPrefix) {
-    return onIo([this, prefix = std::string(idPrefix)] { return filesUnsafe(prefix); });
+    return callOnStorage(storage_, stopped_,
+                         [this, prefix = std::string(idPrefix)] { return filesUnsafe(prefix); });
 }
 
 std::optional<peyvand::storage::PublishStatus> PeerApp::publishStatusOf(std::string_view hexId) {
-    return onIo([this, id = std::string(hexId)]() -> std::optional<peyvand::storage::PublishStatus> {
-        const auto hash = peyvand::storage::hashFromHex(id);
-        if (!hash) return std::nullopt;
-        return storage_.service().publishStatus(*hash);
-    });
+    return callOnStorage(
+        storage_, stopped_,
+        [this, id = std::string(hexId)]() -> std::optional<peyvand::storage::PublishStatus> {
+            const auto hash = peyvand::storage::hashFromHex(id);
+            if (!hash) return std::nullopt;
+            return storage_.service().publishStatus(*hash);
+        });
 }
 
 peyvand::storage::PublishResult PeerApp::publish(const std::filesystem::path& path) {
-    return onIo([this, path] {
+    auto res = callOnStorage(storage_, stopped_,
+                             [this, path] { return storage_.service().publishFile(path); });
+    notifyUi();
+    return res;
+}
+
+void PeerApp::publishAsync(const std::filesystem::path& path,
+                           std::function<void(const peyvand::storage::PublishResult&)> onDone) {
+    std::weak_ptr<bool> aliveWeak = alive_;
+    postStorage([this, aliveWeak, path, cb = std::move(onDone)]() mutable {
+        if (aliveWeak.expired()) return;
         auto res = storage_.service().publishFile(path);
         notifyUi();
-        return res;
+        if (cb) {
+            asio::post(context_, [aliveWeak, res = std::move(res), cb = std::move(cb)] {
+                if (!aliveWeak.expired()) cb(res);
+            });
+        }
     });
 }
 
@@ -250,52 +297,80 @@ bool PeerApp::sendChat(std::string_view message, std::optional<PeerID> target) {
 DownloadStartResult PeerApp::startDownload(std::string_view idPrefix,
                                            const std::filesystem::path& outPath,
                                            DownloadCallback onComplete) {
-    return onIo([this, prefix = std::string(idPrefix), outPath, cb = std::move(onComplete)]() mutable {
+    struct PreparedDownload {
+        std::string error;
+        peyvand::storage::FileManifest manifest;
+        std::vector<std::vector<PeerID>> remoteLocations;
+        std::map<uint32_t, std::vector<uint8_t>> local;
+    };
+
+    const PeerID selfId = peer_.peerId();
+    auto prepared = callOnStorage(
+        storage_, stopped_, [this, prefix = std::string(idPrefix), selfId]() -> PreparedDownload {
+            PreparedDownload prep;
+            const auto matches = filesUnsafe(prefix);
+            if (matches.empty()) {
+                prep.error = "No available file matches that ID prefix.";
+                return prep;
+            }
+            if (matches.size() > 1) {
+                prep.error = "Prefix matches several files, use a longer one.";
+                return prep;
+            }
+
+            prep.manifest = matches[0].manifest;
+            const uint32_t chunkCount = prep.manifest.chunkCount();
+            auto& svc = storage_.service();
+            prep.remoteLocations.resize(chunkCount);
+
+            for (uint32_t i = 0; i < chunkCount; ++i) {
+                for (const auto& loc : svc.locationsOf(prep.manifest.fileId, i)) {
+                    const auto id = StorageNode::toPeerId(loc);
+                    if (!id) continue;
+                    if (*id == selfId) {
+                        auto data = svc.readLocalChunk(prep.manifest.fileId, i);
+                        if (data) prep.local[i] = std::move(*data);
+                    } else {
+                        prep.remoteLocations[i].push_back(*id);
+                    }
+                }
+            }
+            return prep;
+        });
+
+    if (!prepared.error.empty()) {
+        DownloadStartResult result;
+        result.error = std::move(prepared.error);
+        return result;
+    }
+
+    return onIo([this, selfId, outPath, prep = std::move(prepared),
+                 cb = std::move(onComplete)]() mutable {
         DownloadStartResult result;
         if (activeDownload_) {
             result.error = "A download is already running.";
             return result;
         }
 
-        const auto matches = filesUnsafe(prefix);
-        if (matches.empty()) {
-            result.error = "No available file matches that ID prefix.";
-            return result;
-        }
-        if (matches.size() > 1) {
-            result.error = "Prefix matches several files, use a longer one.";
-            return result;
-        }
-
         auto job = std::make_shared<DownloadJob>();
-        job->manifest = matches[0].manifest;
+        job->manifest = std::move(prep.manifest);
         job->out = outPath;
         const uint32_t chunkCount = job->manifest.chunkCount();
-        auto& svc = storage_.service();
 
-        job->peers.push_back(peer_.peerId());
+        job->peers.push_back(selfId);
         job->holders.assign(chunkCount, {});
-        std::map<uint32_t, std::vector<uint8_t>> local;
 
         for (uint32_t i = 0; i < chunkCount; ++i) {
-            for (const auto& loc : svc.locationsOf(job->manifest.fileId, i)) {
-                const auto id = StorageNode::toPeerId(loc);
-                if (!id) continue;
-
+            if (prep.local.contains(i)) job->holders[i].push_back(0);
+            for (const auto& id : prep.remoteLocations[i]) {
+                if (!peer_.peerBook.isEstablished(id)) continue;
                 int idx = 0;
-                if (*id == peer_.peerId()) {
-                    auto data = svc.readLocalChunk(job->manifest.fileId, i);
-                    if (!data) continue;
-                    local[i] = std::move(*data);
+                auto it = std::find(job->peers.begin(), job->peers.end(), id);
+                if (it == job->peers.end()) {
+                    job->peers.push_back(id);
+                    idx = static_cast<int>(job->peers.size()) - 1;
                 } else {
-                    if (!peer_.peerBook.isEstablished(*id)) continue;
-                    auto it = std::find(job->peers.begin(), job->peers.end(), *id);
-                    if (it == job->peers.end()) {
-                        job->peers.push_back(*id);
-                        idx = static_cast<int>(job->peers.size()) - 1;
-                    } else {
-                        idx = static_cast<int>(it - job->peers.begin());
-                    }
+                    idx = static_cast<int>(it - job->peers.begin());
                 }
                 job->holders[i].push_back(idx);
             }
@@ -303,14 +378,14 @@ DownloadStartResult PeerApp::startDownload(std::string_view idPrefix,
 
         for (uint32_t i = 0; i < chunkCount; ++i) {
             if (job->holders[i].empty()) {
-                result.error = "Cannot download: chunk " + std::to_string(i) +
-                               " has no reachable holder.";
+                result.error =
+                    "Cannot download: chunk " + std::to_string(i) + " has no reachable holder.";
                 return result;
             }
         }
 
         job->src = std::make_unique<NetworkChunkSource>(
-            context_, peer_, storage_, job->manifest.fileId, job->peers, 0, std::move(local));
+            context_, peer_, storage_, job->manifest.fileId, job->peers, 0, std::move(prep.local));
         job->dl = std::make_unique<Downloader>(
             chunkCount, job->holders, *job->src, static_cast<int>(job->peers.size()),
             [m = job->manifest](uint32_t i, const std::vector<uint8_t>& d) {
@@ -350,10 +425,9 @@ void PeerApp::finishDownload(const std::shared_ptr<DownloadJob>& job, bool ok,
 
     for (std::size_t p = 0; p < job->peers.size(); ++p) {
         const std::string tag = p == 0 ? "local" : job->peers[p].short_tag();
-        result.peerLines.push_back(tag + ": served " +
-                                   std::to_string(job->dl->served_by(static_cast<int>(p))) +
-                                   ", rejected " +
-                                   std::to_string(job->dl->rejected_by(static_cast<int>(p))));
+        result.peerLines.push_back(
+            tag + ": served " + std::to_string(job->dl->served_by(static_cast<int>(p))) +
+            ", rejected " + std::to_string(job->dl->rejected_by(static_cast<int>(p))));
     }
 
     if (!ok) {
@@ -386,21 +460,30 @@ void PeerApp::cancelActiveDownload() {
 
 void PeerApp::tick() {
     storage_.tick();
-    auto& svc = storage_.service();
-    const auto available = svc.availableFiles();
-    bool hasPublishing = false;
-    for (const auto& f : available) {
-        if (svc.publishStatus(f.fileId) == peyvand::storage::PublishStatus::InProgress) {
-            hasPublishing = true;
-            break;
+    if (activeDownload_ != nullptr) notifyUi();
+    if (stopped_.load() || statusCheckPending_.exchange(true)) return;
+    std::weak_ptr<bool> aliveWeak = alive_;
+    storage_.post([this, aliveWeak] {
+        if (aliveWeak.expired()) {
+            statusCheckPending_.store(false);
+            return;
         }
-    }
-    if (available.size() != lastFileCount_ || hasPublishing != lastHadPublishing_ ||
-        activeDownload_ != nullptr) {
+        auto& svc = storage_.service();
+        const auto available = svc.availableFiles();
+        bool hasPublishing = false;
+        for (const auto& f : available) {
+            if (svc.publishStatus(f.fileId) == peyvand::storage::PublishStatus::InProgress) {
+                hasPublishing = true;
+                break;
+            }
+        }
+        const bool changed =
+            available.size() != lastFileCount_ || hasPublishing != lastHadPublishing_;
         lastFileCount_ = available.size();
         lastHadPublishing_ = hasPublishing;
-        notifyUi();
-    }
+        statusCheckPending_.store(false);
+        if (changed) notifyUi();
+    });
 }
 
 void PeerApp::shutdown() {
@@ -418,5 +501,6 @@ void PeerApp::shutdown() {
         context_.stop();
     };
     if (ioThreadId_ == std::this_thread::get_id()) finish();
-    else asio::post(context_, std::move(finish));
+    else
+        asio::post(context_, std::move(finish));
 }
