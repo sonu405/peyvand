@@ -25,6 +25,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
 include(CompilerWarnings)
 include(Dependencies)
+include(Sanitizers)
 
 add_subdirectory(proto)
 add_subdirectory(libs)
