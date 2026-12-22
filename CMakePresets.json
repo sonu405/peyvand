@@ -27,7 +27,7 @@
       "inherits": "debug",
       "cacheVariables": {
         "PEYVAND_BUILD_TESTS": "ON",
-        "PEYVAND_SANITIZER":"undefined""
+        "PEYVAND_SANITIZER": "undefined""
       }
     },
     {
