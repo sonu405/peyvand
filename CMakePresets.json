@@ -15,15 +15,27 @@
     {
       "name": "debug",
       "inherits": "base",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
-      }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
     },
     {
       "name": "release",
       "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "asan",
+      "inherits": "debug",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "PEYVAND_BUILD_TESTS": "ON",
+        "PEYVAND_SANITIZER": "address+undefined"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "debug",
+      "cacheVariables": {
+        "PEYVAND_BUILD_TESTS": "ON",
+        "PEYVAND_SANITIZER": "thread"
       }
     },
     {
@@ -41,34 +53,20 @@
     {
       "name": "android-debug",
       "inherits": "android-base",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
-      }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
     },
     {
       "name": "android-release",
       "inherits": "android-base",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
-      }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     }
   ],
   "buildPresets": [
-    {
-      "name": "debug",
-      "configurePreset": "debug"
-    },
-    {
-      "name": "release",
-      "configurePreset": "release"
-    },
-    {
-      "name": "android-debug",
-      "configurePreset": "android-debug"
-    },
-    {
-      "name": "android-release",
-      "configurePreset": "android-release"
-    }
+    { "name": "debug", "configurePreset": "debug" },
+    { "name": "release", "configurePreset": "release" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "tsan", "configurePreset": "tsan" },
+    { "name": "android-debug", "configurePreset": "android-debug" },
+    { "name": "android-release", "configurePreset": "android-release" }
   ]
 }

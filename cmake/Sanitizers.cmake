@@ -1,0 +1,32 @@
+if(DEFINED ENV{PEYVAND_SANITIZER} AND NOT DEFINED PEYVAND_SANITIZER)
+  set(PEYVAND_SANITIZER "$ENV{PEYVAND_SANITIZER}")
+endif()
+
+set(PEYVAND_SANITIZER "OFF" CACHE STRING
+    "Sanitizer: OFF|address|thread|undefined|address+undefined")
+set_property(CACHE PEYVAND_SANITIZER PROPERTY STRINGS
+    OFF address thread undefined address+undefined)
+
+if(NOT PEYVAND_SANITIZER STREQUAL "OFF")
+  if(NOT (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"))
+    message(WARNING "PEYVAND_SANITIZER=${PEYVAND_SANITIZER} ignored: only GCC/Clang supported")
+  elseif(ANDROID)
+    message(WARNING "PEYVAND_SANITIZER=${PEYVAND_SANITIZER} skipped on Android")
+  else()
+    if(PEYVAND_SANITIZER STREQUAL "address")
+      set(_peyvand_san "address")
+    elseif(PEYVAND_SANITIZER STREQUAL "address+undefined")
+      set(_peyvand_san "address,undefined")
+    elseif(PEYVAND_SANITIZER STREQUAL "thread")
+      set(_peyvand_san "thread")
+    elseif(PEYVAND_SANITIZER STREQUAL "undefined")
+      set(_peyvand_san "undefined")
+    else()
+      message(FATAL_ERROR "Unknown PEYVAND_SANITIZER='${PEYVAND_SANITIZER}'")
+    endif()
+
+    add_compile_options(-fsanitize=${_peyvand_san} -fno-omit-frame-pointer -fno-sanitize-recover=all -g)
+    add_link_options(-fsanitize=${_peyvand_san})
+    message(STATUS "peyvand sanitizer enabled: ${_peyvand_san}")
+  endif()
+endif()
