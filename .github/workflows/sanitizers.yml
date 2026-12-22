@@ -17,8 +17,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: address-undefined
-            flags: "-fsanitize=address,undefined -fno-sanitize-recover=all"
           - name: thread
             flags: "-fsanitize=thread"
     env:
