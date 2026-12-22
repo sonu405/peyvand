@@ -4,6 +4,7 @@ include(Catch)
 add_executable(peyvand_tests
   test_core.cpp
   test_storage.cpp
+  test_downloader.cpp
 )
 
 target_link_libraries(peyvand_tests
