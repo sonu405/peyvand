@@ -30,6 +30,22 @@ target_link_libraries(peyvand_peer
         ftxui::component
 )
 
+if(PEYVAND_ENABLE_AGENT)
+    target_sources(peyvand_peer PRIVATE
+        src/AgentTools.cpp
+    )
+    target_link_libraries(peyvand_peer PRIVATE
+        nlohmann_json::nlohmann_json
+        httplib::httplib
+        OpenSSL::SSL
+        OpenSSL::Crypto
+    )
+    target_compile_definitions(peyvand_peer PRIVATE
+        PEYVAND_ENABLE_AGENT=1
+        CPPHTTPLIB_OPENSSL_SUPPORT
+    )
+endif()
+
 peyvand_set_warnings(peyvand_peer)
 
 

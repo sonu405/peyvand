@@ -38,3 +38,9 @@ find_package(OpenSSL REQUIRED)
 
 # --- FTXUI (terminal UI) ---
 find_package(ftxui CONFIG REQUIRED)
+
+# --- Optional LLM agent support ---
+if(PEYVAND_ENABLE_AGENT)
+  find_package(nlohmann_json CONFIG REQUIRED)
+  find_package(httplib CONFIG REQUIRED)
+endif()

@@ -10,7 +10,9 @@
     "gtest",
     "spdlog",
     "cli11",
-    "ftxui"
+    "ftxui",
+    "nlohmann-json",
+    "cpp-httplib"
   ],
   "builtin-baseline": "af839a44c17a927468f35c7a65e200aeba337da4"
 }

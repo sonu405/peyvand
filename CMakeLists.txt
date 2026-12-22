@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(PEYVAND_BUILD_TESTS "Build Peyvand tests" OFF)
+option(PEYVAND_ENABLE_AGENT "Build Peyvand with LLM agent support" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
