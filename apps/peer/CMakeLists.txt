@@ -33,6 +33,7 @@ target_link_libraries(peyvand_peer
 if(PEYVAND_ENABLE_AGENT)
     target_sources(peyvand_peer PRIVATE
         src/AgentTools.cpp
+        src/AgentService.cpp
     )
     target_link_libraries(peyvand_peer PRIVATE
         nlohmann_json::nlohmann_json

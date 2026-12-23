@@ -1,6 +1,10 @@
 #include "tui.hpp"
 #include "PeerApp.hpp"
 
+#ifdef PEYVAND_ENABLE_AGENT
+#include "AgentService.hpp"
+#endif
+
 #include <Sha256.hpp>
 
 #include <ftxui/component/component.hpp>
@@ -11,6 +15,7 @@
 #include <atomic>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -50,6 +55,11 @@ struct TuiState {
     std::string downloadOut;
     std::string lastAutoId;
     std::string chatInput;
+#ifdef PEYVAND_ENABLE_AGENT
+    std::vector<peyvand::agent::AgentEntry> agentEntries;
+    bool agentBusy = false;
+    std::string agentInput;
+#endif
 
     std::mutex statusMutex;
     std::string status = "Ready.";
@@ -112,9 +122,7 @@ InputOption singleLineInput(std::function<void()> onEnter) {
 }
 
 Element renderSelectedDetails(const TuiState& s) {
-    if (s.snap.files.empty()) {
-        return text("Select a file to inspect chunk holders.") | dim;
-    }
+    if (s.snap.files.empty()) { return text("Select a file to inspect chunk holders.") | dim; }
     const auto idx = static_cast<std::size_t>(
         std::clamp(s.selectedFile, 0, static_cast<int>(s.snap.files.size()) - 1));
     const auto& f = s.snap.files[idx];
@@ -129,18 +137,45 @@ Element renderSelectedDetails(const TuiState& s) {
     lines.push_back(separator());
     for (std::size_t c = 0; c < f.holders.size(); ++c) {
         std::string row = "chunk " + std::to_string(c) + ":";
-        for (const auto& h : f.holders[c]) row += " " + h.short_tag();
+        for (const auto& h : f.holders[c])
+            row += " " + h.short_tag();
         if (c < f.localChunks.size() && f.localChunks[c]) row += " [local]";
         lines.push_back(text(row));
     }
     return vbox(std::move(lines)) | yframe | flex;
 }
 
-} // namespace
+#ifdef PEYVAND_ENABLE_AGENT
+void appendMultiline(Elements& out, const std::string& prefix, const std::string& body,
+                     Decorator style) {
+    std::istringstream stream(body);
+    std::string line;
+    bool first = true;
+    const std::string indent(prefix.size(), ' ');
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        out.push_back(hbox({
+            text(first ? prefix : indent) | style,
+            paragraph(line) | style | flex,
+        }));
+        first = false;
+    }
+    if (first) out.push_back(text(prefix) | style);
+}
+#endif
+
+} //namespace
 
 void runTui(PeerApp& app) {
     TuiState state;
     auto screen = ScreenInteractive::FullscreenAlternateScreen();
+#ifdef PEYVAND_ENABLE_AGENT
+    peyvand::agent::AgentService agent(app);
+    agent.setOnUpdate([&] {
+        state.dirty = true;
+        screen.PostEvent(Event::Custom);
+    });
+#endif
 
     app.setOnUpdate([&] {
         state.dirty = true;
@@ -169,12 +204,12 @@ void runTui(PeerApp& app) {
             state.setStatus("Enter both a file ID/prefix and a save path.", true);
             return;
         }
-        const auto res = app.startDownload(
-            state.downloadId, state.downloadOut, [&](const DownloadResult& done) {
+        const auto res =
+            app.startDownload(state.downloadId, state.downloadOut, [&](const DownloadResult& done) {
                 if (done.ok) {
                     state.setStatus("Downloaded " + done.fileName + " -> " +
-                                    done.outputPath.string() + " (lost: " +
-                                    std::to_string(done.lostChunks) + ")");
+                                    done.outputPath.string() +
+                                    " (lost: " + std::to_string(done.lostChunks) + ")");
                 } else {
                     state.setStatus(done.error, true);
                 }
@@ -202,13 +237,17 @@ void runTui(PeerApp& app) {
         }
     };
 
-    // Navigation & header controls
+    //Navigation & header controls
+#ifdef PEYVAND_ENABLE_AGENT
+    static const std::vector<std::string> kTabNames{"Files", "Peers", "Chat", "Logs", "Agent"};
+#else
     static const std::vector<std::string> kTabNames{"Files", "Peers", "Chat", "Logs"};
+#endif
     auto tabToggle = Toggle(&kTabNames, &state.tab);
     auto quitBtn = Button("Quit", screen.ExitLoopClosure(), ButtonOption::Ascii());
     auto headerBar = Container::Horizontal({tabToggle, quitBtn});
 
-    // Files tab
+    //Files tab
     auto pubInput = Input(&state.publishPath, "/path/to/file", singleLineInput(doPublish));
     auto pubBtn = Button("Publish", doPublish, ButtonOption::Ascii());
     MenuOption fileMenuOpt = MenuOption::Vertical();
@@ -224,10 +263,10 @@ void runTui(PeerApp& app) {
         Container::Horizontal({dlIdInput, dlOutInput, dlBtn}),
     });
 
-    // Peers tab (view-only, focusable placeholder container)
+    //Peers tab (view-only, focusable placeholder container)
     auto peersTab = Renderer([] { return emptyElement(); });
 
-    // Chat tab
+    //Chat tab
     auto targetToggle = Toggle(&state.chatTargets, &state.selectedTarget);
     auto chatInput = Input(&state.chatInput, "type message...", singleLineInput(doSendChat));
     auto sendBtn = Button("Send", doSendChat, ButtonOption::Ascii());
@@ -236,14 +275,37 @@ void runTui(PeerApp& app) {
         Container::Horizontal({chatInput, sendBtn}),
     });
 
-    // Logs tab
+    //Logs tab
     auto logsTab = Renderer([] { return emptyElement(); });
 
+#ifdef PEYVAND_ENABLE_AGENT
+    auto doAskAgent = [&] {
+        if (state.agentInput.empty()) return;
+        if (agent.ask(state.agentInput)) {
+            state.agentInput.clear();
+            state.dirty = true;
+        } else {
+            state.setStatus("Agent is busy — wait for the current reply.", true);
+        }
+    };
+    auto agentInput =
+        Input(&state.agentInput, "ask e.g. what are all the peers?", singleLineInput(doAskAgent));
+    auto agentSendBtn = Button("Send", doAskAgent, ButtonOption::Ascii());
+    auto agentTab = Container::Horizontal({agentInput, agentSendBtn});
+
+    auto tabContainer =
+        Container::Tab({filesTab, peersTab, chatTab, logsTab, agentTab}, &state.tab);
+#else
     auto tabContainer = Container::Tab({filesTab, peersTab, chatTab, logsTab}, &state.tab);
+#endif
     auto root = Container::Vertical({headerBar, tabContainer});
 
     auto ui = Renderer(root, [&] {
         refreshState(state, app);
+#ifdef PEYVAND_ENABLE_AGENT
+        state.agentEntries = agent.transcript();
+        state.agentBusy = agent.busy();
+#endif
 
         auto header = hbox({
             text(" peyvand ") | bold,
@@ -268,17 +330,20 @@ void runTui(PeerApp& app) {
                 text(" "),
                 pubBtn->Render(),
             });
-            auto filesPane = vbox({
-                text(" Synced Files (" + std::to_string(state.snap.files.size()) + ")") | bold,
-                separator(),
-                state.fileLabels.empty() ? (text(" No shared files yet.") | dim | flex)
-                                         : (fileMenu->Render() | yframe | flex),
-            }) | flex;
+            auto filesPane =
+                vbox({
+                    text(" Synced Files (" + std::to_string(state.snap.files.size()) + ")") | bold,
+                    separator(),
+                    state.fileLabels.empty() ? (text(" No shared files yet.") | dim | flex)
+                                             : (fileMenu->Render() | yframe | flex),
+                }) |
+                flex;
             auto detailsPane = vbox({
-                text(" Details & Chunks") | bold,
-                separator(),
-                renderSelectedDetails(state),
-            }) | flex;
+                                   text(" Details & Chunks") | bold,
+                                   separator(),
+                                   renderSelectedDetails(state),
+                               }) |
+                               flex;
             auto downloadRow = hbox({
                 text(" ID: "),
                 dlIdInput->Render() | size(WIDTH, EQUAL, 24),
@@ -294,10 +359,10 @@ void runTui(PeerApp& app) {
             });
         } else if (state.tab == 1) {
             Elements rows;
-            rows.push_back(text("Self: " + state.snap.selfId + " (port " +
-                                std::to_string(state.snap.port) + ", local chunks: " +
-                                std::to_string(state.snap.localChunkCount) + ")") |
-                           bold);
+            rows.push_back(
+                text("Self: " + state.snap.selfId + " (port " + std::to_string(state.snap.port) +
+                     ", local chunks: " + std::to_string(state.snap.localChunkCount) + ")") |
+                bold);
             rows.push_back(separator());
             if (state.snap.peers.empty()) {
                 rows.push_back(text("No established peers.") | dim);
@@ -308,11 +373,14 @@ void runTui(PeerApp& app) {
                                         std::to_string(p.endpoint.port())));
                 }
             }
-            body = vbox({
-                text(" Established Peers (" + std::to_string(state.snap.peers.size()) + ")") | bold,
-                separator(),
-                vbox(std::move(rows)) | yframe | flex,
-            }) | border;
+            body =
+                vbox({
+                    text(" Established Peers (" + std::to_string(state.snap.peers.size()) + ")") |
+                        bold,
+                    separator(),
+                    vbox(std::move(rows)) | yframe | flex,
+                }) |
+                border;
         } else if (state.tab == 2) {
             Elements msgs;
             if (state.chats.empty()) {
@@ -331,19 +399,58 @@ void runTui(PeerApp& app) {
                 hbox({text(" Msg: "), chatInput->Render() | flex, text(" "), sendBtn->Render()}) |
                     border,
             });
-        } else {
+        } else if (state.tab == 3) {
             Elements lines;
             if (state.logs.empty()) {
                 lines.push_back(text("No log entries.") | dim);
             } else {
-                for (const auto& l : state.logs) lines.push_back(text(l));
+                for (const auto& l : state.logs)
+                    lines.push_back(text(l));
                 lines.back() = lines.back() | focus;
             }
             body = vbox({
-                text(" Logs") | bold,
-                separator(),
-                vbox(std::move(lines)) | yframe | flex,
-            }) | border;
+                       text(" Logs") | bold,
+                       separator(),
+                       vbox(std::move(lines)) | yframe | flex,
+                   }) |
+                   border;
+#ifdef PEYVAND_ENABLE_AGENT
+        } else {
+            const std::string statusText =
+                !agent.configured() ? "not configured (set PEYVAND_AGENT_URL & PEYVAND_AGENT_MODEL)"
+                                    : (state.agentBusy ? "thinking..." : "model: " + agent.model());
+            Elements entries;
+            if (state.agentEntries.empty()) {
+                entries.push_back(
+                    text("Ask things like: \"what are all the peers?\" or \"list shared files\".") |
+                    dim);
+            } else {
+                for (const auto& e : state.agentEntries) {
+                    if (e.role == "you") {
+                        appendMultiline(entries, "[you] ", e.text, bold);
+                    } else if (e.role == "tool") {
+                        appendMultiline(entries, "[tool] ", e.text, color(Color::Cyan));
+                    } else if (e.role == "agent") {
+                        appendMultiline(entries, "[agent] ", e.text, color(Color::Green));
+                    } else {
+                        appendMultiline(entries, "[error] ", e.text, color(Color::Red));
+                    }
+                }
+                entries.back() = entries.back() | focus;
+            }
+            body = vbox({
+                hbox({text(" Agent") | bold, filler(),
+                      text(statusText + " ") |
+                          color(!agent.configured()
+                                    ? Color::Yellow
+                                    : (state.agentBusy ? Color::Cyan : Color::White))}) |
+                    border,
+                vbox(std::move(entries)) | yframe | flex | border,
+                hbox({text(" Ask: "), agentInput->Render() | flex, text(" "),
+                      agentSendBtn->Render()}) |
+                    border,
+            });
+#endif
         }
 
         const auto [msg, isErr] = state.getStatus();
@@ -357,6 +464,10 @@ void runTui(PeerApp& app) {
     });
 
     screen.Loop(ui);
+#ifdef PEYVAND_ENABLE_AGENT
+    agent.setOnUpdate({});
+    agent.stop();
+#endif
     app.setOnUpdate({});
     app.setOnStop({});
 }
