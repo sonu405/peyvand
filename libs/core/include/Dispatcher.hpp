@@ -18,11 +18,11 @@ calling the correct handler based on the message type..
 */
 class Dispatcher {
   public:
-    // Handler is basically a function that takes in the udp endpoint from where packet came
+    //Handler is basically a function that takes in the udp endpoint from where packet came
     using Handler = std::function<void(const asio::ip::udp::endpoint& from, const PeerID& sender,
                                        const peyvand::Packet& pkt)>;
 
-    // Returns true if the packet may reach its handler.
+    //Returns true if the packet may reach its handler.
     using Gate =
         std::function<bool(const asio::ip::udp::endpoint&, const PeerID&, const peyvand::Packet&)>;
 
@@ -41,9 +41,8 @@ class Dispatcher {
             return;
         }
 
-        // gate acts as filter
-        if (gate_ && !gate_(from, *sender, pkt))
-            return;
+        //gate acts as filter
+        if (gate_ && !gate_(from, *sender, pkt)) return;
 
         auto it = handlers_.find(pkt.type());
         if (it == handlers_.end()) {
@@ -51,7 +50,7 @@ class Dispatcher {
             return;
         }
 
-        // *sender --> unwaps the optional<PeerID>  --> PeerID
+        //*sender --> unwaps the optional<PeerID>  --> PeerID
         it->second(from, *sender, pkt);
     }
 

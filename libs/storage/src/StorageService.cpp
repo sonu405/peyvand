@@ -234,7 +234,7 @@ void StorageService::pumpJob(PublishJob& job) {
         }
     }
 
-    // Store local slots first so disk fsyncs finish before remote timeout clocks start.
+    //Store local slots first so disk fsyncs finish before remote timeout clocks start.
     for (uint32_t i = 0; i < job.chunks.size() && job.status == PublishStatus::InProgress; ++i) {
         auto& queued = job.chunks[i].queued;
         auto it = std::find(queued.begin(), queued.end(), self_);
@@ -244,8 +244,8 @@ void StorageService::pumpJob(PublishJob& job) {
         }
     }
 
-    // Send at most maxInFlightPerPeer remote StoreChunk requests per peer so chunks don't expire
-    // while sitting behind a large backlog in ReliableTransport's outbox.
+    //Send at most maxInFlightPerPeer remote StoreChunk requests per peer so chunks don't expire
+    //while sitting behind a large backlog in ReliableTransport's outbox.
     bool progress = true;
     while (progress && job.status == PublishStatus::InProgress) {
         progress = false;

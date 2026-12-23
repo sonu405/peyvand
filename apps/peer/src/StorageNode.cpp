@@ -30,19 +30,16 @@ StorageNode::StorageNode(asio::io_context& ctx, Peer& peer,
              }),
     alivePeers_{self_} {
     peer_.onChannel(ChannelMux::kStorage, [this](const PeerID& from, std::string bytes) {
-        if (chunkInterceptor && chunkInterceptor(from, bytes)) return; //added by hamza for donwloader
+        if (chunkInterceptor && chunkInterceptor(from, bytes))
+            return; //added by hamza for donwloader
         const PeerId storageId = toStorageId(from);
         post([this, storageId, bytes = std::move(bytes)] {
             const auto* data = reinterpret_cast<const uint8_t*>(bytes.data());
             service_.onMessage(storageId, std::span<const uint8_t>(data, bytes.size()));
         });
     });
-    peer_.addPeerUpListener([this](const PeerID& id) {
-        post([this, id] { peerJoined(id); });
-    });
-    peer_.addPeerDownListener([this](const PeerID& id) {
-        post([this, id] { peerLeft(id); });
-    });
+    peer_.addPeerUpListener([this](const PeerID& id) { post([this, id] { peerJoined(id); }); });
+    peer_.addPeerDownListener([this](const PeerID& id) { post([this, id] { peerLeft(id); }); });
     worker_ = std::thread([this] { workerLoop(); });
 }
 
@@ -80,9 +77,7 @@ void StorageNode::workerLoop() {
             task();
         } catch (const std::exception& e) {
             spdlog::error("storage worker task failed: {}", e.what());
-        } catch (...) {
-            spdlog::error("storage worker task failed with an unknown exception");
-        }
+        } catch (...) { spdlog::error("storage worker task failed with an unknown exception"); }
     }
 }
 
@@ -124,9 +119,7 @@ void StorageNode::recover() {
         try {
             service_.recover();
             done.set_value();
-        } catch (...) {
-            done.set_exception(std::current_exception());
-        }
+        } catch (...) { done.set_exception(std::current_exception()); }
     });
     future.get();
 }

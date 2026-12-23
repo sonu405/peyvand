@@ -11,8 +11,8 @@
 #include <string_view>
 #include <unordered_map>
 
-// Splits application messages into frames that fit inside the reliable UDP payload.
-// All methods are intended to run on the peer's single event-loop thread.
+//Splits application messages into frames that fit inside the reliable UDP payload.
+//All methods are intended to run on the peer's single event-loop thread.
 class ChannelMux {
   public:
     using Channel = uint8_t;
@@ -29,17 +29,17 @@ class ChannelMux {
 
     explicit ChannelMux(SendFrame sendFrame);
 
-    // Register or replace the handler for one application channel. Channel zero is reserved.
+    //Register or replace the handler for one application channel. Channel zero is reserved.
     void onChannel(Channel channel, MessageHandler handler);
 
-    // Queue one whole application message as ordered frames. Returns false for an invalid
-    // channel, unregistered channel, missing sender, or a message above the size limit.
+    //Queue one whole application message as ordered frames. Returns false for an invalid
+    //channel, unregistered channel, missing sender, or a message above the size limit.
     bool send(const PeerID& to, Channel channel, std::string_view message);
 
-    // Feed one already reliably-delivered frame. Complete messages are sent to their handler.
+    //Feed one already reliably-delivered frame. Complete messages are sent to their handler.
     void onFrame(const PeerID& from, std::string_view frame);
 
-    // Drop incomplete messages from a peer, for example after membership reports it left.
+    //Drop incomplete messages from a peer, for example after membership reports it left.
     void forget(const PeerID& peer);
 
     std::size_t droppedFrames() const {

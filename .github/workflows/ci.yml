@@ -1,0 +1,286 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# CI workflow for peyvand.
+#
+# A WORKFLOW describes automation
+#   - WHEN to start (on:)
+#   - WHERE to run (runs-on:)
+#   - WHAT to do (steps:)
+#
+#   Goal: on every change, build the project on a clean machine, with several
+#   compilers and for Android/Termux, and check formatting.
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: CI                        # label shown in the Actions tab and PR checks
+
+# WHEN to run. A run starts automatically on either of these events.
+on:
+  push:
+    branches: [main]            # every commit that lands on main
+  pull_request:                 # every PR: when opened, and on each new push to it
+
+# If a new run starts for the same branch/PR, cancel the older one that is still
+# going. Saves minutes: we only care about the result for the latest commit.
+concurrency:
+  group: ci-${{ github.ref }}   # "same group" = same branch or PR
+  # Cancel superseded runs on PRs only. On main, let each run finish, so a quick
+  # second merge can't kill a full-matrix run before it saves the vcpkg caches.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least privilege: the automatic token this workflow gets may only READ the repo.
+# (If a step is ever compromised, it can't push code or edit releases.)
+permissions:
+  contents: read
+
+jobs:
+  # ════════════════════════════════════════════════════════════════════════════
+  # JOB 1: build. This job is a MATRIX: GitHub creates one copy of it for every
+  # entry in "matrix.include" below, and runs the copies in parallel, each on its
+  # own fresh VM. Inside the steps, ${{ matrix.xxx }} is replaced by that entry's
+  # values, so one set of steps builds all six combinations.
+  # ════════════════════════════════════════════════════════════════════════════
+  build:
+    # Each copy gets its own name, e.g. "build (clang-18-release)". These names are
+    # what branch protection matches when you mark checks as "required".
+    name: build (${{ matrix.name }})
+    runs-on: ubuntu-24.04       # RUNNER: a fresh virtual machine provided by GitHub
+    timeout-minutes: 90         # kill a hung job; Android's first build is the slowest
+
+    strategy:
+      # By default one failing copy cancels the rest. We want ALL results, because
+      # the point of a matrix is to compare compilers.
+      fail-fast: false
+      matrix:
+        # GitHub can't skip individual matrix entries, so the list itself is chosen:
+        #   pull request -> just the fast, representative build
+        #   anything else (push to main) -> the full set
+        # (JSON written inline, as an expression string; keep each list on ONE line)
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"gcc-14-debug","preset":"debug","cc":"gcc-14","cxx":"g++-14"},{"name":"android-debug","preset":"android-debug","android":true}]' || '[{"name":"gcc-14-debug","preset":"debug","cc":"gcc-14","cxx":"g++-14"},{"name":"gcc-14-release","preset":"release","cc":"gcc-14","cxx":"g++-14"},{"name":"clang-18-debug","preset":"debug","cc":"clang-18","cxx":"clang++-18"},{"name":"clang-18-release","preset":"release","cc":"clang-18","cxx":"clang++-18"},{"name":"android-debug","preset":"android-debug","android":true},{"name":"android-release","preset":"android-release","android":true}]') }}
+
+    # Environment variables visible to every step of this job.
+    env:
+      # Where we put vcpkg. Your CMake presets read this variable to find the
+      # vcpkg toolchain file ("toolchainFile": "$env{VCPKG_ROOT}/...").
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      # Folder where vcpkg stores/reads PRE-COMPILED packages. vcpkg checks here
+      # before compiling a dependency from source. The cache steps below save and
+      # restore this folder between runs, which is the whole speedup.
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+
+    # STEPS run top to bottom. The first one that fails stops the job (red run).
+    steps:
+      # Download your repository onto the runner. Without this the VM is empty.
+      - uses: actions/checkout@v4
+
+      # The runner ships CMake 3.31, but CMakeLists.txt demands 4.0+. This action
+      # installs the version we ask for. "~4.0" = newest 4.0.x, which keeps the
+      # build repeatable (a bare "latest" could change under us unexpectedly).
+      - name: Install CMake
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: "~4.0"
+
+      # Packages from Ubuntu's repositories:
+      #   ninja-build   the build tool your presets use ("generator": "Ninja")
+      #   pkg-config    lets build scripts find installed libraries
+      #   autoconf, automake, libtool   libsodium builds with these
+      #   g++-14        GCC 14. Also needed by Clang, which has no standard library
+      #                 of its own on Ubuntu and uses GCC's libstdc++.
+      #   clang-18      the Clang compiler
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config autoconf automake libtool g++-14 clang-18
+
+      # Print tool versions at the top of the log. When a build fails weeks from
+      # now, this tells you which compiler and CMake it was using.
+      # Skipped for Android: those jobs use the NDK's compiler, not cxx from the matrix.
+      - name: Show tool versions
+        if: ${{ !matrix.android }}
+        run: cmake --version && ${{ matrix.cxx }} --version
+
+      # ── Android only ─────────────────────────────────────────────────────────
+      # Install a PINNED Android NDK (the cross-compiler for Android). Pinning keeps
+      # builds repeatable. (GitHub's Ubuntu image already ships an NDK, so you could
+      # drop this step and use the preinstalled one, but its version changes whenever
+      # GitHub updates the image.)
+      - name: Set up Android NDK
+        if: matrix.android
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+
+      # Your android presets read $env{ANDROID_NDK_HOME} to find the toolchain file,
+      # and vcpkg needs it too. Writing to $GITHUB_ENV makes it visible to all LATER steps.
+      - name: Export NDK path
+        if: matrix.android
+        run: echo "ANDROID_NDK_HOME=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+
+      # Get vcpkg (the C++ dependency manager) at the EXACT commit pinned by
+      # "builtin-baseline" in vcpkg.json.
+      #   Why not just clone the latest? vcpkg's own scripts feed into the hash that
+      #   identifies each compiled package. A new vcpkg commit would change every
+      #   hash and make the binary cache miss. Pinning keeps cache hits stable and
+      #   matches what your manifest already says.
+      #   "jq" reads the JSON file (preinstalled on the runner).
+      - name: Get vcpkg at the manifest baseline
+        run: |
+          BASELINE=$(jq -r '."builtin-baseline"' vcpkg.json)
+          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout "$BASELINE"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      # Restore previously compiled dependencies, if any exist.
+      #   key           exact name to look for. It includes the OS, the toolchain
+      #                 (gcc-14 / clang-18 / android) and a hash of vcpkg.json, so
+      #                 adding a dependency gives a new key.
+      #                 "matrix.cc || 'android'" means: use cc if the entry has one,
+      #                 otherwise the word "android".
+      #   restore-keys  fallback: if the exact key is missing, take the newest cache
+      #                 whose name STARTS with this prefix. vcpkg then only builds
+      #                 what is new instead of everything.
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ matrix.cc || 'android' }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ matrix.cc || 'android' }}-
+
+      # vcpkg expects the cache folder to exist (it's absent on a cache miss).
+      - name: Create cache folder
+        run: mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+
+      # "Configure" is where your dependencies get built. CMake loads the vcpkg
+      # toolchain file, which installs everything in vcpkg.json (asio, protobuf,
+      # sqlite, ...). Packages found in the binary cache are unpacked instead of
+      # compiled.
+      # Linux: the -D flags point CMake at the compiler chosen by this matrix entry.
+      - name: Configure (Linux)
+        if: ${{ !matrix.android }}
+        run: >
+          cmake --preset ${{ matrix.preset }}
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DPEYVAND_BUILD_TESTS=ON
+
+      # Android: no compiler flags. The android-* presets already select the NDK
+      # toolchain and the arm64-android vcpkg triplet.
+      - name: Configure (Android)
+        if: matrix.android
+        run: cmake --preset ${{ matrix.preset }}
+
+      # Save the cache right after configure, since that's when dependencies were built.
+      #   if: always()  save even if a LATER step (the build) fails, so we don't recompile
+      #                 all dependencies while we're fixing a compile error in our own code.
+      #   If this exact key already exists, the action logs a notice and skips. That's normal.
+      - name: Save vcpkg binary cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ matrix.cc || 'android' }}-${{ hashFiles('vcpkg.json') }}
+
+      # Compile your own code, using this entry's build preset
+      # (debug, release, android-debug or android-release).
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      # Android only: keep the arm64 executable as a downloadable "artifact" (a file
+      # attached to the run). Download it from the run page, copy it to your phone and
+      # in Termux: chmod +x peyvand_peer && ./peyvand_peer --data-dir ~/p1 --port 9001
+      # "if-no-files-found: error" makes the step fail if the path below is wrong.
+      - name: Upload Android binary
+        if: matrix.android
+        uses: actions/upload-artifact@v4
+        with:
+          name: peyvand-${{ matrix.name }}
+          path: build/${{ matrix.preset }}/apps/peer/peyvand_peer
+          if-no-files-found: error
+
+      # Run the Catch2 test suite on Linux runners (Android binaries can't run here).
+      - name: Test
+        if: ${{ !matrix.android }}
+        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --no-tests=error
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # JOB 2: format check. Runs IN PARALLEL with "build" on its own machine. It needs
+  # no compiler or dependencies, so it finishes in seconds and fails fast.
+  # ════════════════════════════════════════════════════════════════════════════
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # pipx installs a Python tool in isolation. Pinning an exact version matters:
+      # different clang-format versions format differently, so an unpinned install
+      # could fail CI on code that is fine locally.
+      - name: Install clang-format
+        run: pipx install clang-format==23.1.3
+
+      # "--dry-run" changes nothing; "--Werror" makes any formatting difference an
+      # error. "git ls-files" lists only files tracked by git, so build/ and vcpkg/
+      # are never checked.
+      - name: Check formatting
+        run: git ls-files '*.cpp' '*.hpp' '*.h' | xargs clang-format --dry-run --Werror
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # JOB 3: sanitizers. Builds with ASan+UBSan and (separately) TSan, then runs the
+  # test suite under them. Catches memory bugs and data races normal tests miss.
+  # Runs in parallel on its own VM.
+  # ════════════════════════════════════════════════════════════════════════════
+  sanitizers:
+    name: sanitizers (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [asan, tsan]
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CMake
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: "~4.0"
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config autoconf automake libtool clang-18
+      - name: Get vcpkg at the manifest baseline
+        run: |
+          BASELINE=$(jq -r '."builtin-baseline"' vcpkg.json)
+          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout "$BASELINE"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-clang-18-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-clang-18-
+      - name: Create cache folder
+        run: mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+      - name: Configure
+        run: >
+          cmake --preset ${{ matrix.preset }}
+          -DCMAKE_C_COMPILER=clang-18
+          -DCMAKE_CXX_COMPILER=clang++-18
+      - name: Save vcpkg binary cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-clang-18-${{ hashFiles('vcpkg.json') }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:detect_container_overflow=0"
+          UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
+          TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
+        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --no-tests=error

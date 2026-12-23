@@ -23,14 +23,15 @@ class Peer;
 
 class StorageNode final : public peyvand::storage::Network {
   public:
-    std::function<bool(const PeerID&, const std::string&)> chunkInterceptor; // added by hamza for donwloader
+    std::function<bool(const PeerID&, const std::string&)>
+        chunkInterceptor; //added by hamza for donwloader
     StorageNode(asio::io_context& ctx, Peer& peer, const std::filesystem::path& storageRoot);
     ~StorageNode() override;
 
     StorageNode(const StorageNode&) = delete;
     StorageNode& operator=(const StorageNode&) = delete;
 
-    // Queue work onto the storage worker thread so disk I/O never blocks the io_context thread.
+    //Queue work onto the storage worker thread so disk I/O never blocks the io_context thread.
     void post(std::function<void()> task);
 
     std::vector<peyvand::storage::PeerId> alivePeers() const override;
@@ -59,8 +60,8 @@ class StorageNode final : public peyvand::storage::Network {
     peyvand::storage::ChunkStore store_;
     peyvand::storage::MetadataDb db_;
     peyvand::storage::StorageService service_;
-    std::vector<peyvand::storage::PeerId> alivePeers_; // worker thread only
-    bool initialSyncStarted_ = false;                  // worker thread only
+    std::vector<peyvand::storage::PeerId> alivePeers_; //worker thread only
+    bool initialSyncStarted_ = false;                  //worker thread only
 
     std::mutex mutex_;
     std::condition_variable cv_;

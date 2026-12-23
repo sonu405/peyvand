@@ -1,0 +1,207 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Release workflow for peyvand.
+#
+# Runs when you push a version tag like "v0.1.0":
+#   git tag v0.1.0
+#   git push origin v0.1.0
+#
+# Builds release binaries for Linux (x86_64) and Android/Termux (arm64), packs
+# them into .tar.gz archives, generates SHA-256 checksums, and publishes a
+# GitHub Release with auto-generated release notes.
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"                    # trigger on version tags (e.g. v0.1.0, v0.2.0-rc1)
+  workflow_dispatch:            # allow manual dry-runs from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  # ════════════════════════════════════════════════════════════════════════════
+  # JOB 1: build & package release archives for each target platform.
+  # ════════════════════════════════════════════════════════════════════════════
+  build:
+    name: package (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    strategy:
+      fail-fast: true           # don't publish a half-built release
+      matrix:
+        include:
+          - name: linux-x86_64
+            preset: release
+            cc: gcc-14
+            cxx: g++-14
+            android: false
+          - name: android-arm64
+            preset: android-release
+            android: true
+
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Sanity check on tag pushes: make sure the git tag (v0.1.0) matches
+      # project(peyvand VERSION 0.1.0 ...) in CMakeLists.txt.
+      - name: Check tag matches CMake version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          BASE_VERSION="${TAG_VERSION%%-*}"   # allow suffixes like v0.1.0-rc1
+          CMAKE_VERSION=$(sed -nE 's/^project\(peyvand VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          if [ "$BASE_VERSION" != "$CMAKE_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match CMakeLists.txt VERSION $CMAKE_VERSION"
+            exit 1
+          fi
+
+      - name: Install CMake
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: "~4.0"
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config autoconf automake libtool g++-14
+
+      # ── Android only ─────────────────────────────────────────────────────────
+      - name: Set up Android NDK
+        if: matrix.android
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+
+      - name: Export NDK path
+        if: matrix.android
+        run: echo "ANDROID_NDK_HOME=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+
+      # Reuse the same pinned vcpkg commit and cache keys as ci.yml for fast hits.
+      - name: Get vcpkg at the manifest baseline
+        run: |
+          BASELINE=$(jq -r '."builtin-baseline"' vcpkg.json)
+          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout "$BASELINE"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ matrix.cc || 'android' }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ matrix.cc || 'android' }}-
+
+      - name: Create cache folder
+        run: mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+
+      - name: Configure (Linux)
+        if: ${{ !matrix.android }}
+        run: >
+          cmake --preset ${{ matrix.preset }}
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DPEYVAND_BUILD_TESTS=ON
+
+      - name: Configure (Android)
+        if: matrix.android
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Save vcpkg binary cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ matrix.cc || 'android' }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      # Verify the exact Linux release build before shipping it.
+      - name: Test (Linux)
+        if: ${{ !matrix.android }}
+        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --no-tests=error
+
+      # Pack binaries into a versioned .tar.gz (preserves +x bits on Linux/Termux).
+      - name: Package archive
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "$VERSION" != v* ]]; then
+            VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          PKG_NAME="peyvand-${VERSION}-${{ matrix.name }}"
+          STAGE="dist/${PKG_NAME}"
+          mkdir -p "$STAGE"
+
+          cp "build/${{ matrix.preset }}/apps/peer/peyvand_peer" "$STAGE/"
+          cp "build/${{ matrix.preset }}/apps/manifest_demo/manifest_demo" "$STAGE/"
+          cp README.md "$STAGE/"
+
+          # Strip debug symbols to shrink the download.
+          if [ "${{ matrix.android }}" = "true" ]; then
+            STRIP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          else
+            STRIP="strip"
+          fi
+          "$STRIP" "$STAGE/peyvand_peer" "$STAGE/manifest_demo"
+
+          tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "$PKG_NAME"
+          ls -lh "dist/${PKG_NAME}.tar.gz"
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # JOB 2: collect all archives, write SHA256SUMS.txt, and publish the release.
+  # Skipped on manual workflow_dispatch runs so dry-runs never publish anything.
+  # ════════════════════════════════════════════════════════════════════════════
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write           # needed to create the GitHub Release and upload assets
+
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: release-assets
+        run: |
+          sha256sum *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # Uses the preinstalled GitHub CLI (no extra third-party action needed).
+      - name: Publish GitHub Release
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          FLAGS=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            FLAGS+=(--prerelease)   # mark tags like v0.1.0-rc1 as prereleases
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            *.tar.gz SHA256SUMS.txt \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            "${FLAGS[@]}"

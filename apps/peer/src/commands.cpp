@@ -66,21 +66,21 @@ const char* publishStatusName(peyvand::storage::PublishStatus status) {
     return "unknown";
 }
 
-// A 64 KB chunk is ~60 reliable frames, so allow generous time per chunk.
+//A 64 KB chunk is ~60 reliable frames, so allow generous time per chunk.
 constexpr auto kDownloadTimeout = std::chrono::milliseconds(3000);
 
 struct DownloadJob {
     peyvand::storage::FileManifest manifest;
     std::filesystem::path out;
-    std::vector<PeerID> peers;             // index 0 = this peer
-    std::vector<std::vector<int>> holders; // ChunkQueue keeps a reference, so declare before dl
+    std::vector<PeerID> peers;             //index 0 = this peer
+    std::vector<std::vector<int>> holders; //ChunkQueue keeps a reference, so declare before dl
     std::unique_ptr<NetworkChunkSource> src;
     std::unique_ptr<Downloader> dl;
     std::thread th;
 };
 using ActiveDownload = std::shared_ptr<std::shared_ptr<DownloadJob>>;
 
-// Runs on the io thread once Downloader::run() has returned.
+//Runs on the io thread once Downloader::run() has returned.
 void finishDownload(const ActiveDownload& active, const std::shared_ptr<DownloadJob>& job,
                     bool ok) {
     job->th.join();
@@ -102,9 +102,7 @@ void finishDownload(const ActiveDownload& active, const std::shared_ptr<Download
             peyvand::storage::assembleFile(
                 job->manifest, [&](uint32_t i) { return job->dl->chunk(i); }, job->out);
             std::cout << "File written and verified: " << job->out.string() << '\n';
-        } catch (const std::exception& e) {
-            std::cout << "Assembly failed: " << e.what() << '\n';
-        }
+        } catch (const std::exception& e) { std::cout << "Assembly failed: " << e.what() << '\n'; }
     }
     std::cout << "peyvand> " << std::flush;
 }
@@ -115,8 +113,8 @@ void printAsync(asio::io_context& context, std::string output) {
     });
 }
 
-// Gathers manifest, locations, and local chunks on the storage worker thread, then starts the
-// downloader back on the io thread so disk I/O never blocks networking.
+//Gathers manifest, locations, and local chunks on the storage worker thread, then starts the
+//downloader back on the io thread so disk I/O never blocks networking.
 void startDownload(asio::io_context& context, Peer& peer, StorageNode& storage,
                    const ActiveDownload& active, const std::string& prefix,
                    const std::string& outPath) {
@@ -185,7 +183,7 @@ void startDownload(asio::io_context& context, Peer& peer, StorageNode& storage,
                 }
             }
 
-            // ChunkQueue never counts a chunk with no holders as lost, so refuse up front.
+            //ChunkQueue never counts a chunk with no holders as lost, so refuse up front.
             std::vector<uint32_t> missing;
             for (uint32_t i = 0; i < chunkCount; ++i)
                 if (job->holders[i].empty()) missing.push_back(i);
@@ -207,10 +205,10 @@ void startDownload(asio::io_context& context, Peer& peer, StorageNode& storage,
 
             *active = job;
             std::cout << "\nDownloading " << job->manifest.name << " (" << chunkCount
-                      << " chunks) from " << job->peers.size() - 1
-                      << " remote peer(s)\npeyvand> " << std::flush;
+                      << " chunks) from " << job->peers.size() - 1 << " remote peer(s)\npeyvand> "
+                      << std::flush;
 
-            // run() blocks, so it must never run on the io thread: that thread delivers the replies.
+            //run() blocks, so it must never run on the io thread: that thread delivers the replies.
             job->th = std::thread([&context, active, job] {
                 const bool ok = job->dl->run();
                 asio::post(context, [active, job, ok] { finishDownload(active, job, ok); });
@@ -218,8 +216,7 @@ void startDownload(asio::io_context& context, Peer& peer, StorageNode& storage,
         });
     });
 }
-// addition end
-
+//addition end
 
 void printHelp() {
     std::cout << "Commands:\n"
@@ -241,15 +238,14 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
     asio::streambuf buffer;
     printHelp();
 
-    
     auto active = std::make_shared<std::shared_ptr<DownloadJob>>();
     peer.addPeerDownListener([active](const PeerID& id) {
         if (auto job = *active) {
-            job->dl->peerLeft(job->src->indexOf(id)); // mark dead first so no new request is made to it
-            job->src->peerLeft(id); // then wake workers already waiting on it
+            job->dl->peerLeft(
+                job->src->indexOf(id)); //mark dead first so no new request is made to it
+            job->src->peerLeft(id);     //then wake workers already waiting on it
         }
     });
-
 
     for (;;) {
         std::cout << "peyvand> " << std::flush;
@@ -293,8 +289,8 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                 if (!result.started) {
                     out << "Publish failed to start: " << result.error << '\n';
                 } else {
-                    out << "Publishing " << path << " as "
-                        << peyvand::storage::toHex(result.fileId) << '\n';
+                    out << "Publishing " << path << " as " << peyvand::storage::toHex(result.fileId)
+                        << '\n';
                 }
                 printAsync(context, out.str());
             });
@@ -377,8 +373,8 @@ asio::awaitable<void> commandLoop(asio::io_context& context, Peer& peer, Storage
                 if (!any) out << "No local chunks for available files.\n";
                 printAsync(context, out.str());
             });
-        
-        //download command 
+
+            //download command
         } else if (command == "download") {
             std::string prefix, outPath;
             commandLine >> prefix >> outPath;
