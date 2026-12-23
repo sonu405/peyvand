@@ -1,5 +1,18 @@
 # Projects
 
+## 📉 Sprint Burndown
+
+Release and per-sprint burndown for the three sprints (87 story points total),
+generated from this repository's commit history.
+
+![Peyvand sprint burndown](docs/burndown.png)
+
+| Sprint | Focus | Window | Points |
+| --- | --- | --- | --- |
+| Sprint 1 | Discovery & PeerBook + Reliable Transport | Nov 8 – Dec 4 | 32 |
+| Sprint 2 | Storage & Distribution + Channel Mux | Dec 5 – Dec 11 | 31 |
+| Sprint 3 | Stabilization + CI/CD + Handshake | Dec 12 – Dec 19 | 24 (3 open) |
+
 ## List Presets
 cmake --list-presets
 
